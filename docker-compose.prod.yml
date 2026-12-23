@@ -24,6 +24,8 @@ services:
       - ${ENV_FILE}
     environment:
       PORT: ${BACKEND_INTERNAL_PORT}
+    volumes:
+      - silah_uploads:/app/uploads
     deploy:
       resources:
         limits:
@@ -87,3 +89,7 @@ networks:
   silah_network:
     name: silah_network
     driver: bridge
+
+volumes:
+  silah_uploads:
+    name: silah_uploads
