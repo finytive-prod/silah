@@ -53,6 +53,10 @@ COPY --chown=node:node prisma/schema.prisma ./prisma/schema.prisma
 COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
 COPY --chown=node:node --from=builder /app/dist/src ./dist/src
 
+# Pre-create writable uploads directory owned by node (UID 1000) for local media/voice files
+RUN mkdir -p /app/uploads \
+  && chown -R node:node /app/uploads
+
 USER node
 EXPOSE 8281
 
