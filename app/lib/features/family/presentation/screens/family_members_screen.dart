@@ -240,6 +240,168 @@ class _FamilyMembersScreenState extends ConsumerState<FamilyMembersScreen> {
     }
   }
 
+  Future<void> _openEditMemberDialog(Map<String, dynamic> member) async {
+    final id = member['id']?.toString();
+    if (id == null) return;
+    final nameController =
+        TextEditingController(text: member['name']?.toString() ?? '');
+    final phoneController =
+        TextEditingController(text: member['phone']?.toString() ?? '');
+    final rawRel = member['relationship']?.toString().toUpperCase();
+    String selectedRelationship =
+        familyRelationshipLabels.containsKey(rawRel) ? rawRel! : 'OTHER';
+    String? dialogError;
+    bool saving = false;
+
+    final updated = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Edit Family Member'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: nameController,
+                  enabled: !saving,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Full name *',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedRelationship,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Relationship *',
+                    prefixIcon: Icon(Icons.family_restroom_outlined),
+                  ),
+                  items: familyRelationshipLabels.entries
+                      .map(
+                        (entry) => DropdownMenuItem<String>(
+                          value: entry.key,
+                          child: Text(entry.value),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: saving
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            setDialogState(() => selectedRelationship = value);
+                          }
+                        },
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: phoneController,
+                  enabled: !saving,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[\d+]')),
+                    LengthLimitingTextInputFormatter(13),
+                  ],
+                  decoration: const InputDecoration(
+                    labelText: 'Mobile number (optional)',
+                    hintText: '10-digit number to link account',
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    dialogError!,
+                    style: const TextStyle(
+                      color: AppColors.emergency,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final name = nameController.text.trim();
+                      final phone = phoneController.text.trim();
+                      if (name.isEmpty) {
+                        setDialogState(
+                            () => dialogError = 'Please enter a name.');
+                        return;
+                      }
+                      if (phone.isNotEmpty) {
+                        final digits = phone.replaceAll(RegExp(r'\D'), '');
+                        if (digits.length < 10) {
+                          setDialogState(() => dialogError =
+                              'Enter a valid 10-digit mobile number or leave it blank.');
+                          return;
+                        }
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        await ApiService.instance.updateFamilyMember(
+                          memberId: id,
+                          name: name,
+                          relationship: selectedRelationship,
+                          phone: phone,
+                        );
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext, true);
+                        }
+                      } catch (e) {
+                        setDialogState(() {
+                          saving = false;
+                          dialogError = ApiService.getErrorMessage(
+                            e,
+                            fallback: 'Could not update family member.',
+                          );
+                        });
+                      }
+                    },
+              child: saving
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameController.dispose();
+    phoneController.dispose();
+
+    if (updated == true) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Family member updated.')),
+        );
+      }
+      await _loadFamily();
+    }
+  }
+
   Future<void> _confirmRemoveMember(Map<String, dynamic> member) async {
     final id = member['id']?.toString();
     final name = member['name']?.toString() ?? 'this member';
@@ -436,14 +598,19 @@ class _FamilyMembersScreenState extends ConsumerState<FamilyMembersScreen> {
   Widget _buildFamilyHeadCard() {
     final name = _familyHead?['name']?.toString() ?? 'Family Head';
     final phone = _familyHead?['phone']?.toString() ?? '';
+    final avatarUrl = _familyHead?['avatarUrl']?.toString().trim();
+    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
     final relationship =
         formatFamilyRelationship(_familyHead?['relationship']?.toString());
 
     return Card(
       child: ListTile(
-        leading: const CircleAvatar(
+        leading: CircleAvatar(
           backgroundColor: AppColors.primaryContainer,
-          child: Icon(Icons.person, color: AppColors.primary),
+          backgroundImage: hasAvatar ? NetworkImage(avatarUrl) : null,
+          child: hasAvatar
+              ? null
+              : const Icon(Icons.person, color: AppColors.primary),
         ),
         title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
         subtitle: Text(
@@ -498,6 +665,13 @@ class _FamilyMembersScreenState extends ConsumerState<FamilyMembersScreen> {
     final relationship =
         formatFamilyRelationship(member['relationship']?.toString());
     final isLinked = member['isLinkedAccount'] == true;
+    final memberUser = member['memberUser'];
+    final avatarUrl = (memberUser is Map
+            ? memberUser['avatarUrl']
+            : member['avatarUrl'])
+        ?.toString()
+        .trim();
+    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -505,9 +679,12 @@ class _FamilyMembersScreenState extends ConsumerState<FamilyMembersScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
-            const CircleAvatar(
+            CircleAvatar(
               backgroundColor: AppColors.primaryContainer,
-              child: Icon(Icons.person_outline, color: AppColors.primary),
+              backgroundImage: hasAvatar ? NetworkImage(avatarUrl) : null,
+              child: hasAvatar
+                  ? null
+                  : const Icon(Icons.person_outline, color: AppColors.primary),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -571,6 +748,11 @@ class _FamilyMembersScreenState extends ConsumerState<FamilyMembersScreen> {
                   ),
                 ],
               ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+              tooltip: 'Edit member',
+              onPressed: () => _openEditMemberDialog(member),
             ),
             IconButton(
               icon: const Icon(Icons.delete_outline, color: AppColors.emergency),

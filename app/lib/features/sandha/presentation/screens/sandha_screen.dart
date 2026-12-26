@@ -1,11 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_spacing.dart';
 import '../../../../core/l10n/language_provider.dart';
 import '../../../../core/network/api_service.dart';
+import '../../../../core/services/upi_payment_service.dart';
 import '../../../family/presentation/screens/family_members_screen.dart';
 import '../../../masjid/presentation/screens/connect_masjid_screen.dart';
 import '../../../prayer_times/data/prayer_times_provider.dart';
@@ -24,6 +26,9 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
   List<dynamic> _plans = [];
   bool _paymentBusy = false;
   bool _canPaySandha = true;
+  bool _isAssociatedWithMasjid = false;
+  bool _consentChecked = false;
+  bool _consentBusy = false;
   String? _familyHeadName;
   int _familyMemberCount = 0;
 
@@ -87,18 +92,220 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
       _message('This month’s Sandha is already marked paid.');
       return;
     }
-    final payee =
-        Uri.encodeComponent((plan['payeeName'] ?? 'Masjid Sandha').toString());
-    final note = Uri.encodeComponent('Sandha $month');
-    final uri = Uri.parse(
-        'upi://pay?pa=${Uri.encodeComponent(upiId)}&pn=$payee&am=${balance.toStringAsFixed(2)}&cu=INR&tn=$note');
-    if (!await canLaunchUrl(uri) ||
-        !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      _message('No UPI app could open this payment. Contact the masjid admin.');
-      return;
+    final payeeName = (plan['payeeName'] ?? 'Masjid Sandha').toString();
+    final txnRef = UpiPaymentService.instance.generateTransactionRef();
+    final request = UpiPaymentRequest(
+      upiId: upiId,
+      payeeName: payeeName,
+      amount: balance,
+      transactionNote: 'Sandha $month',
+      transactionRef: txnRef,
+    );
+
+    UpiAppInfo? selectedApp;
+    if (Platform.isAndroid) {
+      final apps = await UpiPaymentService.instance.getInstalledApps();
+      if (!mounted) return;
+      if (apps.isEmpty) {
+        _message('No UPI app found on this device. Contact the masjid admin.');
+        return;
+      }
+      selectedApp = await _showUpiAppPicker(
+        apps: apps,
+        request: request,
+      );
+      if (selectedApp == null || !mounted) return;
     }
-    _message(
-        'Payment app opened with ₹${balance.toStringAsFixed(2)}. After paying, upload your receipt below.');
+
+    setState(() => _paymentBusy = true);
+    try {
+      final result = await UpiPaymentService.instance.startTransaction(
+        request,
+        packageName: selectedApp?.packageName,
+      );
+      if (!mounted) return;
+
+      if (result.status == UpiPaymentStatus.launched) {
+        _message(
+          result.message ??
+              'Payment app opened with ₹${balance.toStringAsFixed(2)}. After paying, upload your receipt below.',
+        );
+        return;
+      }
+
+      if (result.status == UpiPaymentStatus.cancelled) {
+        _message('Payment cancelled.');
+        return;
+      }
+
+      if (result.isCompletedOrPending) {
+        await ApiService.instance.submitSandhaUpiPayment(masjidId, {
+          'planMemberId': memberId,
+          'amount': balance,
+          'periodStart': _periodStart(),
+          'periodEnd': _periodEnd(),
+          'txnRef': result.txnRef ?? txnRef,
+          if (result.txnId != null) 'txnId': result.txnId,
+          if (result.approvalRefNo != null)
+            'approvalRefNo': result.approvalRefNo,
+          if (result.responseCode != null) 'responseCode': result.responseCode,
+          'upiStatus': result.backendStatus,
+          if (selectedApp != null) 'appName': selectedApp.appName,
+        });
+        await _fetchSandhaData();
+        final refText =
+            result.txnId ?? result.approvalRefNo ?? result.txnRef ?? txnRef;
+        _message(
+          result.status == UpiPaymentStatus.success
+              ? 'Payment submitted (Ref: $refText). It will show as paid after admin verification.'
+              : 'Payment is pending with your UPI app (Ref: $refText). Submitted for admin review.',
+        );
+        return;
+      }
+
+      final codeSuffix =
+          result.responseCode != null ? ' (Code: ${result.responseCode})' : '';
+      _message(
+        result.message ?? 'UPI payment failed$codeSuffix. Please try again.',
+      );
+    } catch (error) {
+      _message(ApiService.getErrorMessage(
+        error,
+        fallback:
+            'Could not save your UPI payment status. If money was debited, upload your receipt below.',
+      ));
+    } finally {
+      if (mounted) setState(() => _paymentBusy = false);
+    }
+  }
+
+  Future<UpiAppInfo?> _showUpiAppPicker({
+    required List<UpiAppInfo> apps,
+    required UpiPaymentRequest request,
+  }) {
+    return showModalBottomSheet<UpiAppInfo>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Pay Sandha with UPI',
+                  style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryContainer.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.2),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              request.payeeName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '₹${request.amount.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 17,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${request.upiId} · ${request.transactionNote}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Select a UPI app',
+                  style: Theme.of(sheetContext).textTheme.labelLarge?.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: apps.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, index) {
+                      final app = apps[index];
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        leading: app.iconBytes != null
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.memory(
+                                  app.iconBytes!,
+                                  width: 40,
+                                  height: 40,
+                                  fit: BoxFit.cover,
+                                ),
+                              )
+                            : const CircleAvatar(
+                                backgroundColor: AppColors.primaryContainer,
+                                child: Icon(
+                                  Icons.account_balance_wallet_outlined,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                        title: Text(
+                          app.appName,
+                          style: const TextStyle(fontWeight: FontWeight.w500),
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right,
+                          color: AppColors.textSecondary,
+                        ),
+                        onTap: () => Navigator.of(sheetContext).pop(app),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _uploadReceipt(Map<String, dynamic> enrollment) async {
@@ -179,6 +386,7 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
     } catch (_) {}
 
     if (masjidId != null) {
+      final isAssociated = masjid?['isAssociated'] == true;
       final enrollments =
           await ApiService.instance.getUserSandhaStatus(masjidId);
       final plans = await ApiService.instance.getMasjidSandhaPlans(masjidId);
@@ -187,6 +395,8 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
           _enrollments = enrollments;
           _plans = plans;
           _canPaySandha = canPaySandha;
+          _isAssociatedWithMasjid = isAssociated;
+          _consentChecked = isAssociated;
           _familyHeadName = familyHeadName;
           _familyMemberCount = familyMemberCount;
           _isLoading = false;
@@ -198,11 +408,39 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
           _enrollments = [];
           _plans = [];
           _canPaySandha = canPaySandha;
+          _isAssociatedWithMasjid = false;
+          _consentChecked = false;
           _familyHeadName = familyHeadName;
           _familyMemberCount = familyMemberCount;
           _isLoading = false;
         });
       }
+    }
+  }
+
+  Future<void> _submitAssociationConsent() async {
+    final masjidId =
+        ref.read(prayerTimesProvider).activeMasjid?['id']?.toString();
+    if (masjidId == null || !_consentChecked || _consentBusy) return;
+    setState(() => _consentBusy = true);
+    try {
+      await ApiService.instance.setMasjidAssociationConsent(masjidId, true);
+      await ref
+          .read(prayerTimesProvider.notifier)
+          .refreshFromBackend(specificMasjidId: masjidId);
+      if (!mounted) return;
+      setState(() {
+        _isAssociatedWithMasjid = true;
+        _consentBusy = false;
+      });
+      _message('Masjid association confirmed. Sandha is now enabled.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _consentBusy = false);
+      _message(ApiService.getErrorMessage(
+        e,
+        fallback: 'Could not save your consent. Please try again.',
+      ));
     }
   }
 
@@ -316,6 +554,77 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (_canPaySandha &&
+                                activeMasjid != null &&
+                                !_isAssociatedWithMasjid) ...[
+                              Card(
+                                margin: const EdgeInsets.only(bottom: 16),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  side: BorderSide(
+                                    color: AppColors.primary
+                                        .withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const Text(
+                                        'Confirm Masjid Association',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 16,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Sandha is enabled only for members who confirm they are associated with $masjidName.',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          color: AppColors.textSecondary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      CheckboxListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        value: _consentChecked,
+                                        controlAffinity:
+                                            ListTileControlAffinity.leading,
+                                        onChanged: _consentBusy
+                                            ? null
+                                            : (val) => setState(() =>
+                                                _consentChecked = val == true),
+                                        title: Text(
+                                          'I confirm that I am associated with $masjidName and want Sandha enabled for my account.',
+                                          style: const TextStyle(fontSize: 13),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      FilledButton(
+                                        onPressed:
+                                            (!_consentChecked || _consentBusy)
+                                                ? null
+                                                : _submitAssociationConsent,
+                                        child: _consentBusy
+                                            ? const SizedBox.square(
+                                                dimension: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  color: Colors.white,
+                                                ),
+                                              )
+                                            : const Text('Confirm & Enable Sandha'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                             if (!_canPaySandha) ...[
                               Container(
                                 padding: const EdgeInsets.all(14),
@@ -586,7 +895,8 @@ class _SandhaScreenState extends ConsumerState<SandhaScreen> {
                                                         color: AppColors
                                                             .textSecondary))),
                                               const SizedBox(height: 8),
-                                              if (_canPaySandha)
+                                              if (_canPaySandha &&
+                                                  _isAssociatedWithMasjid)
                                                 Wrap(
                                                     spacing: 8,
                                                     runSpacing: 8,

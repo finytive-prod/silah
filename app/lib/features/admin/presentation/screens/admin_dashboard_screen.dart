@@ -64,6 +64,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   List<dynamic> _specialSchedules = [];
   List<dynamic> _announcements = [];
   Map<String, dynamic>? _membersData;
+  String _memberAssociationFilter = 'ALL';
   StreamSubscription<Map<String, dynamic>>? _notificationSubscription;
   StreamSubscription<InactiveMasjidEvent>? _inactiveMasjidSubscription;
   bool _isMasjidInactive = false;
@@ -3251,8 +3252,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                           fontSize: 16)),
                                 ),
                                 IconButton(
+                                  icon: const Icon(Icons.replay_rounded,
+                                      color: AppColors.primary, size: 20),
+                                  tooltip: 'Reshare notification',
+                                  onPressed: () => _reshareNotice(
+                                    Map<String, dynamic>.from(a as Map),
+                                  ),
+                                ),
+                                IconButton(
                                   icon: const Icon(Icons.delete_outline,
                                       color: Colors.red, size: 20),
+                                  tooltip: 'Delete notice',
                                   onPressed: () => _deleteNotice(a['id']),
                                 ),
                               ],
@@ -3316,6 +3326,53 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       ));
       await _loadMasjidData();
     });
+  }
+
+  Future<void> _reshareNotice(Map<String, dynamic> notice) async {
+    final masjidId = _masjidId;
+    final id = notice['id']?.toString();
+    if (masjidId == null || id == null || id.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reshare Notification?'),
+        content: Text(
+          'Resend "${notice['title'] ?? 'this notice'}" as a push notification to all connected masjid members?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.replay_rounded, size: 18),
+            label: const Text('Reshare'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final result = await ApiService.instance.reshareAnnouncement(masjidId, id);
+      if (!mounted) return;
+      final sent = result['recipientCount'] ?? 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Notice reshared! Push sent to $sent device${sent == 1 ? '' : 's'}.',
+          ),
+        ),
+      );
+      _loadMasjidData();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ApiService.getErrorMessage(e))),
+      );
+    }
   }
 
   Future<void> _deleteNotice(String id) async {
@@ -3543,15 +3600,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   _buildEmptyCard('No custom roles assigned yet.')
                 else
                   ...admins.map((adm) {
+                    final avatarUrl = adm['avatarUrl']?.toString().trim();
+                    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10)),
                       child: ListTile(
-                        leading: const CircleAvatar(
+                        leading: CircleAvatar(
                           backgroundColor: AppColors.primary,
-                          child:
-                              Icon(Icons.shield, color: Colors.white, size: 18),
+                          backgroundImage:
+                              hasAvatar ? NetworkImage(avatarUrl) : null,
+                          child: hasAvatar
+                              ? null
+                              : const Icon(Icons.shield,
+                                  color: Colors.white, size: 18),
                         ),
                         title: Text(adm['name'] ?? '',
                             style:
@@ -3575,16 +3638,77 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 const SizedBox(height: 20),
 
                 // Musallis / Members Section
-                Text('Connected Members (${memberships.length})',
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.bold)),
+                Text(
+                  'Connected Members (${memberships.where((m) {
+                    if (_memberAssociationFilter == 'ASSOCIATED') {
+                      return m['isAssociated'] == true;
+                    }
+                    if (_memberAssociationFilter == 'PENDING') {
+                      return m['isAssociated'] != true;
+                    }
+                    return true;
+                  }).length})',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final option in const [
+                      ('ALL', 'All'),
+                      ('ASSOCIATED', 'Associated'),
+                      ('PENDING', 'Pending consent'),
+                    ])
+                      ChoiceChip(
+                        label: Text(option.$2),
+                        selected: _memberAssociationFilter == option.$1,
+                        onSelected: (selected) {
+                          if (!selected) return;
+                          setState(
+                              () => _memberAssociationFilter = option.$1);
+                        },
+                        selectedColor: AppColors.primaryContainer,
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          fontWeight: _memberAssociationFilter == option.$1
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          color: _memberAssociationFilter == option.$1
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(height: 8),
 
-                if (memberships.isEmpty)
+                if (memberships.where((m) {
+                  if (_memberAssociationFilter == 'ASSOCIATED') {
+                    return m['isAssociated'] == true;
+                  }
+                  if (_memberAssociationFilter == 'PENDING') {
+                    return m['isAssociated'] != true;
+                  }
+                  return true;
+                }).isEmpty)
                   _buildEmptyCard(
-                      'No members connected yet. Tap Add Member to enroll.')
+                      _memberAssociationFilter == 'ALL'
+                          ? 'No members connected yet. Tap Add Member to enroll.'
+                          : 'No members match the selected filter.')
                 else
-                  ...memberships.map((m) {
+                  ...memberships.where((m) {
+                    if (_memberAssociationFilter == 'ASSOCIATED') {
+                      return m['isAssociated'] == true;
+                    }
+                    if (_memberAssociationFilter == 'PENDING') {
+                      return m['isAssociated'] != true;
+                    }
+                    return true;
+                  }).map((m) {
+                    final avatarUrl = m['avatarUrl']?.toString().trim();
+                    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
@@ -3592,13 +3716,36 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                       child: ListTile(
                         leading: CircleAvatar(
                           backgroundColor: Colors.grey.shade200,
-                          child: const Icon(Icons.person, color: Colors.grey),
+                          backgroundImage:
+                              hasAvatar ? NetworkImage(avatarUrl) : null,
+                          child: hasAvatar
+                              ? null
+                              : const Icon(Icons.person, color: Colors.grey),
                         ),
                         title: Text(m['name'] ?? 'Member',
                             style:
                                 const TextStyle(fontWeight: FontWeight.bold)),
                         subtitle: Text(
                             '${m['phone'] ?? ''} ${m['address'] != null ? '• ${m['address']}' : ''}'),
+                        trailing: Chip(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          label: Text(
+                            m['isAssociated'] == true
+                                ? 'Associated'
+                                : 'Pending consent',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: m['isAssociated'] == true
+                                  ? AppColors.primary
+                                  : Colors.amber.shade900,
+                            ),
+                          ),
+                          backgroundColor: m['isAssociated'] == true
+                              ? AppColors.primaryContainer
+                              : Colors.amber.withValues(alpha: 0.14),
+                        ),
                       ),
                     );
                   }),

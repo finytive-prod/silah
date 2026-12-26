@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { UpdateProfileDto, CreateUserDto, AddFamilyMemberDto } from './dto/users.dto';
+import { UpdateProfileDto, CreateUserDto, AddFamilyMemberDto, UpdateFamilyMemberDto } from './dto/users.dto';
 
 @Injectable()
 export class UsersService {
@@ -58,7 +58,14 @@ export class UsersService {
     });
   }
 
-  async listAllUsers(query?: { search?: string; page?: number; limit?: number }) {
+  async listAllUsers(query?: {
+    search?: string;
+    role?: string;
+    associated?: string;
+    masjidId?: string;
+    page?: number;
+    limit?: number;
+  }) {
     const page = query?.page || 1;
     const limit = Math.min(100, Math.max(1, query?.limit || 20));
     const skip = (page - 1) * limit;
@@ -71,15 +78,70 @@ export class UsersService {
       ];
     }
 
-    const [total, items] = await Promise.all([
+    const roleFilter = query?.role?.trim().toUpperCase();
+    if (roleFilter === 'SUPER_ADMIN') {
+      where.isSuperAdmin = true;
+    } else if (roleFilter === 'ADMIN') {
+      where.masjidAdmins = { some: {} };
+    } else if (roleFilter === 'MEMBER') {
+      where.isSuperAdmin = false;
+      where.masjidAdmins = { none: {} };
+    }
+
+    const associatedFilter = query?.associated?.trim().toUpperCase();
+    const masjidIdFilter = query?.masjidId?.trim();
+    if (masjidIdFilter) {
+      if (associatedFilter === 'ASSOCIATED') {
+        where.memberships = { some: { masjidId: masjidIdFilter, isAssociated: true } };
+      } else if (associatedFilter === 'NOT_ASSOCIATED') {
+        where.memberships = { some: { masjidId: masjidIdFilter, isAssociated: false } };
+      } else {
+        where.memberships = { some: { masjidId: masjidIdFilter } };
+      }
+    } else if (associatedFilter === 'ASSOCIATED') {
+      where.memberships = { some: { isAssociated: true } };
+    } else if (associatedFilter === 'NOT_ASSOCIATED') {
+      where.memberships = { none: { isAssociated: true } };
+    }
+
+    const [total, rawItems] = await Promise.all([
       this.prisma.user.count({ where }),
       this.prisma.user.findMany({
         where,
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
+        include: {
+          masjidAdmins: {
+            select: {
+              id: true,
+              masjidId: true,
+              role: { select: { name: true } },
+            },
+          },
+          memberships: {
+            where: { isAssociated: true },
+            select: {
+              masjidId: true,
+              associationConsentAt: true,
+              masjid: { select: { id: true, name: true } },
+            },
+          },
+        },
       }),
     ]);
+
+    const items = rawItems.map((u) => ({
+      ...u,
+      isMasjidAdmin: u.masjidAdmins.length > 0,
+      associatedMasjids: u.memberships
+        .filter((m) => m.masjid != null)
+        .map((m) => ({
+          id: m.masjid.id,
+          name: m.masjid.name,
+          associationConsentAt: m.associationConsentAt,
+        })),
+    }));
 
     return { total, page, limit, items };
   }
@@ -162,7 +224,7 @@ export class UsersService {
       },
       include: {
         familyHead: {
-          select: { id: true, name: true, phone: true },
+          select: { id: true, name: true, phone: true, avatarUrl: true },
         },
       },
       orderBy: { createdAt: 'asc' },
@@ -176,6 +238,7 @@ export class UsersService {
           id: memberOf.familyHead.id,
           name: memberOf.familyHead.name,
           phone: memberOf.familyHead.phone,
+          avatarUrl: memberOf.familyHead.avatarUrl,
           relationship: memberOf.relationship,
         },
         members: [],
@@ -186,7 +249,7 @@ export class UsersService {
       where: { familyHeadId: userId },
       include: {
         memberUser: {
-          select: { id: true, name: true, phone: true },
+          select: { id: true, name: true, phone: true, avatarUrl: true },
         },
       },
       orderBy: { createdAt: 'asc' },
@@ -286,7 +349,7 @@ export class UsersService {
       },
       include: {
         memberUser: {
-          select: { id: true, name: true, phone: true },
+          select: { id: true, name: true, phone: true, avatarUrl: true },
         },
       },
     });
@@ -302,6 +365,125 @@ export class UsersService {
     };
   }
 
+  async updateFamilyMember(
+    userId: string,
+    memberId: string,
+    dto: UpdateFamilyMemberDto,
+  ) {
+    const existing = await this.prisma.familyMember.findFirst({
+      where: { id: memberId, familyHeadId: userId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Family member not found.');
+    }
+
+    const data: any = {};
+    if (dto.name !== undefined) {
+      const trimmed = dto.name.trim();
+      if (!trimmed) {
+        throw new BadRequestException('Name cannot be empty.');
+      }
+      data.name = trimmed;
+    }
+    if (dto.relationship !== undefined) {
+      data.relationship = dto.relationship;
+    }
+
+    if (dto.phone !== undefined) {
+      const rawPhone = dto.phone.trim();
+      if (rawPhone.length === 0) {
+        data.phone = null;
+        data.memberUserId = null;
+      } else {
+        const head = await this.prisma.user.findUnique({
+          where: { id: userId },
+          select: { phone: true },
+        });
+        const { normalized, raw10 } = this.phoneVariants(rawPhone);
+        if (head) {
+          const headPhone = this.phoneVariants(head.phone);
+          if (
+            normalized === headPhone.normalized ||
+            (raw10.length === 10 && raw10 === headPhone.raw10)
+          ) {
+            throw new BadRequestException(
+              'You cannot use your own mobile number for a family member.',
+            );
+          }
+        }
+
+        const conflict = await this.prisma.familyMember.findFirst({
+          where: {
+            id: { not: memberId },
+            OR: [
+              { phone: normalized },
+              ...(raw10.length === 10 ? [{ phone: raw10 }] : []),
+            ],
+          },
+          select: { id: true, familyHeadId: true },
+        });
+        if (conflict) {
+          if (conflict.familyHeadId === userId) {
+            throw new ConflictException(
+              'Another family member with this mobile number already exists.',
+            );
+          }
+          throw new ConflictException(
+            'This mobile number is already linked to another family.',
+          );
+        }
+
+        const linkedUser = await this.prisma.user.findFirst({
+          where: {
+            OR: [
+              { phone: normalized },
+              ...(raw10.length === 10 ? [{ phone: raw10 }] : []),
+              { phone: rawPhone },
+            ],
+          },
+          select: { id: true },
+        });
+
+        let linkedUserId: string | null = null;
+        if (linkedUser) {
+          const linkedAsHead = await this.prisma.familyMember.findFirst({
+            where: { familyHeadId: linkedUser.id },
+            select: { id: true },
+          });
+          if (linkedAsHead) {
+            throw new ConflictException(
+              'This account is already registered as a family head of another household.',
+            );
+          }
+          linkedUserId = linkedUser.id;
+        }
+
+        data.phone = normalized;
+        data.memberUserId = linkedUserId;
+      }
+    }
+
+    const updated = await this.prisma.familyMember.update({
+      where: { id: memberId },
+      data,
+      include: {
+        memberUser: {
+          select: { id: true, name: true, phone: true, avatarUrl: true },
+        },
+      },
+    });
+
+    return {
+      id: updated.id,
+      name: updated.name,
+      phone: updated.phone,
+      relationship: updated.relationship,
+      isLinkedAccount: !!updated.memberUserId,
+      memberUser: updated.memberUser,
+      createdAt: updated.createdAt,
+    };
+  }
+
   async removeFamilyMember(userId: string, memberId: string) {
     const existing = await this.prisma.familyMember.findFirst({
       where: { id: memberId, familyHeadId: userId },
@@ -312,5 +494,87 @@ export class UsersService {
     }
     await this.prisma.familyMember.delete({ where: { id: memberId } });
     return { success: true, message: 'Family member removed.' };
+  }
+
+  async transferFamilyHead(
+    currentHeadId: string,
+    targetMemberId: string,
+    previousHeadRelationship: string = 'OTHER',
+  ) {
+    const familyInfo = await this.getFamilyInfo(currentHeadId);
+    if (familyInfo.role === 'MEMBER') {
+      throw new ForbiddenException('Only the current family head can transfer this role.');
+    }
+
+    const targetMember = await this.prisma.familyMember.findFirst({
+      where: { id: targetMemberId, familyHeadId: currentHeadId },
+    });
+    if (!targetMember) {
+      throw new NotFoundException('Family member not found in your household.');
+    }
+
+    let newHeadUserId = targetMember.memberUserId;
+    if (!newHeadUserId && targetMember.phone) {
+      const { normalized, raw10 } = this.phoneVariants(targetMember.phone);
+      const matchedUser = await this.prisma.user.findFirst({
+        where: {
+          OR: [
+            { phone: normalized },
+            ...(raw10.length === 10 ? [{ phone: raw10 }] : []),
+            { phone: targetMember.phone },
+          ],
+        },
+        select: { id: true },
+      });
+      if (matchedUser) {
+        newHeadUserId = matchedUser.id;
+      }
+    }
+
+    if (!newHeadUserId) {
+      throw new BadRequestException(
+        'This family member must sign up on Silah with their mobile number before becoming the family head.',
+      );
+    }
+    if (newHeadUserId === currentHeadId) {
+      throw new BadRequestException('You are already the family head.');
+    }
+
+    const currentHeadUser = await this.prisma.user.findUnique({
+      where: { id: currentHeadId },
+      select: { id: true, name: true, phone: true },
+    });
+    if (!currentHeadUser) {
+      throw new NotFoundException('Current family head user not found.');
+    }
+
+    const safeRelationship = previousHeadRelationship as any;
+
+    await this.prisma.$transaction(async (tx) => {
+      // Move all other members from current head to the new head.
+      await tx.familyMember.updateMany({
+        where: {
+          familyHeadId: currentHeadId,
+          id: { not: targetMember.id },
+        },
+        data: { familyHeadId: newHeadUserId! },
+      });
+
+      // Remove the promoted member's subordinate row.
+      await tx.familyMember.delete({ where: { id: targetMember.id } });
+
+      // Record the previous family head as a member under the new family head.
+      await tx.familyMember.create({
+        data: {
+          familyHeadId: newHeadUserId!,
+          memberUserId: currentHeadUser.id,
+          name: currentHeadUser.name,
+          phone: currentHeadUser.phone,
+          relationship: safeRelationship,
+        },
+      });
+    });
+
+    return this.getFamilyInfo(currentHeadId);
   }
 }

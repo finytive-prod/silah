@@ -124,13 +124,15 @@ model MasjidAdmin {
 }
 
 model Membership {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  masjidId  String   @map("masjid_id") @db.Uuid
-  isPrimary Boolean  @default(false) @map("is_primary")
-  joinedAt  DateTime @default(now()) @map("joined_at") @db.Timestamptz(6)
-  masjid    Masjid   @relation(fields: [masjidId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                   String    @id @default(uuid()) @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  masjidId             String    @map("masjid_id") @db.Uuid
+  isPrimary            Boolean   @default(false) @map("is_primary")
+  isAssociated         Boolean   @default(false) @map("is_associated")
+  associationConsentAt DateTime? @map("association_consent_at") @db.Timestamptz(6)
+  joinedAt             DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
+  masjid               Masjid    @relation(fields: [masjidId], references: [id], onDelete: Cascade)
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, masjidId], name: "idx_memberships_unique")
   @@index([masjidId], map: "idx_memberships_masjid")

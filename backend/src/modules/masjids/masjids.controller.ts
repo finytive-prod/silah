@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { MasjidsService } from './masjids.service';
-import { CreateMasjidDto, UpdateMasjidDto, AssignRoleDto, AddMemberDto } from './dto/masjid.dto';
+import { CreateMasjidDto, UpdateMasjidDto, AssignRoleDto, AddMemberDto, AssociationConsentDto } from './dto/masjid.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { MasjidRoleGuard } from '../../common/guards/masjid-role.guard';
@@ -128,8 +128,9 @@ export class MasjidsController {
     @CurrentUser('id') userId: string,
     @Param('id') masjidId: string,
     @Body('isPrimary') isPrimary?: boolean,
+    @Body('isAssociated') isAssociated?: boolean,
   ) {
-    return this.masjidsService.joinMasjid(userId, masjidId, isPrimary);
+    return this.masjidsService.joinMasjid(userId, masjidId, isPrimary, isAssociated);
   }
 
   @Post(':id/leave')
@@ -141,6 +142,18 @@ export class MasjidsController {
     @Param('id') masjidId: string,
   ) {
     return this.masjidsService.leaveMasjid(userId, masjidId);
+  }
+
+  @Post(':id/association-consent')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Confirm or withdraw masjid association consent (enables Sandha when consented)' })
+  async setAssociationConsent(
+    @CurrentUser('id') userId: string,
+    @Param('id') masjidId: string,
+    @Body() dto: AssociationConsentDto,
+  ) {
+    return this.masjidsService.setAssociationConsent(userId, masjidId, dto.consented);
   }
 
   @Put(':id')

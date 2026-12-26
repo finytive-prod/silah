@@ -113,14 +113,14 @@ class ApiService {
 
   ApiService._internal() {
     // Local development backend (PC LAN IP for Android device)
-    // const baseUrl = 'http://192.168.1.57:8281/v1';
+    // const baseUrl = 'http://127.0.0.1:8281/v1';
 
     // Localhost (web/desktop only)
     // const baseUrl = 'http://localhost:8281/v1';
 
     // Vercel Live Production Backend
     // const baseUrl = 'https://backend-finytive.vercel.app/v1';
-    const baseUrl = 'http://216.172.152.228:8280/v1';
+     const baseUrl = 'http://216.172.152.228:8280/v1';
 
     _dio = Dio(
       BaseOptions(
@@ -396,12 +396,16 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> joinMasjid(String masjidId,
-      {bool isPrimary = true}) async {
+      {bool isPrimary = true, bool? isAssociated}) async {
     final path = '/masjids/$masjidId/join';
+    final payload = <String, dynamic>{
+      'isPrimary': isPrimary,
+      if (isAssociated != null) 'isAssociated': isAssociated,
+    };
     try {
       final res = await _dio.post(
         path,
-        data: {'isPrimary': isPrimary},
+        data: payload,
         options: Options(extra: {'skipAuthRefresh': true}),
       );
       return _readJoinResponse(res.data);
@@ -419,7 +423,7 @@ class ApiService {
       try {
         final retry = await _dio.post(
           path,
-          data: {'isPrimary': isPrimary},
+          data: payload,
           options: Options(
             headers: {'Authorization': 'Bearer $refreshedToken'},
             extra: {'skipAuthRefresh': true, 'authRetry': true},
@@ -527,8 +531,100 @@ class ApiService {
     return {};
   }
 
+  Future<Map<String, dynamic>> updateFamilyMember({
+    required String memberId,
+    String? name,
+    String? relationship,
+    String? phone,
+  }) async {
+    final res = await _dio.put(
+      '/users/family/$memberId',
+      data: {
+        if (name != null) 'name': name,
+        if (relationship != null) 'relationship': relationship,
+        if (phone != null) 'phone': phone,
+      },
+    );
+    if (res.data is Map && res.data['data'] is Map) {
+      return Map<String, dynamic>.from(res.data['data'] as Map);
+    }
+    return {};
+  }
+
   Future<void> removeFamilyMember(String memberId) async {
     await _dio.delete('/users/family/$memberId');
+  }
+
+  Future<Map<String, dynamic>> transferFamilyHead(
+    String memberId, {
+    String previousHeadRelationship = 'OTHER',
+  }) async {
+    final res = await _dio.post(
+      '/users/family/transfer-head',
+      data: {
+        'memberId': memberId,
+        'previousHeadRelationship': previousHeadRelationship,
+      },
+    );
+    if (res.data is Map && res.data['data'] is Map) {
+      return Map<String, dynamic>.from(res.data['data'] as Map);
+    }
+    return {};
+  }
+
+  Future<Map<String, dynamic>> updateProfile({
+    String? name,
+    String? address,
+    String? avatarUrl,
+  }) async {
+    final body = <String, dynamic>{
+      if (name != null) 'name': name,
+      if (address != null) 'address': address,
+      if (avatarUrl != null) 'avatarUrl': avatarUrl,
+    };
+    final res = await _dio.put('/users/profile', data: body);
+    final data = res.data is Map ? res.data['data'] : null;
+    if (data is Map) {
+      final updated = Map<String, dynamic>.from(data);
+      if (currentUser != null) {
+        currentUser = {
+          ...currentUser!,
+          if (updated['name'] != null) 'name': updated['name'],
+          if (updated.containsKey('address')) 'address': updated['address'],
+          if (updated.containsKey('avatarUrl'))
+            'avatarUrl': updated['avatarUrl'],
+        };
+      } else {
+        currentUser = updated;
+      }
+      await _storage.write(key: _userKey, value: jsonEncode(currentUser));
+      return updated;
+    }
+    return {};
+  }
+
+  Future<String> uploadAvatar(String filePath) async {
+    final form = FormData.fromMap({
+      'file': await MultipartFile.fromFile(filePath),
+    });
+    final res = await _dio.post('/uploads/avatar', data: form);
+    final data = res.data is Map ? res.data['data'] : null;
+    if (data is Map && data['url'] != null) {
+      return data['url'].toString();
+    }
+    throw const FormatException('Avatar upload response did not include a URL');
+  }
+
+  Future<Map<String, dynamic>> setMasjidAssociationConsent(
+    String masjidId,
+    bool consented,
+  ) async {
+    final res = await _dio.post(
+      '/masjids/$masjidId/association-consent',
+      data: {'consented': consented},
+    );
+    final data = res.data is Map ? res.data['data'] : null;
+    return data is Map ? Map<String, dynamic>.from(data) : {};
   }
 
   Future<Map<String, dynamic>> getMasjidsPage({
@@ -703,6 +799,52 @@ class ApiService {
 
   Future<void> hideAnnouncementForUser(String announcementId) async {
     await _dio.delete('/announcements/$announcementId/hide');
+  }
+
+  Future<int> markAllAnnouncementsRead() async {
+    final res = await _dio.put('/announcements/read-all');
+    final data = res.data is Map ? res.data['data'] : null;
+    if (data is Map && data['count'] is num) {
+      return (data['count'] as num).toInt();
+    }
+    return 0;
+  }
+
+  Future<int> clearAllAnnouncements({String status = 'ALL'}) async {
+    final res = await _dio.delete(
+      '/announcements/clear-all',
+      queryParameters: {'status': status},
+    );
+    final data = res.data is Map ? res.data['data'] : null;
+    if (data is Map && data['count'] is num) {
+      return (data['count'] as num).toInt();
+    }
+    return 0;
+  }
+
+  Future<Map<String, dynamic>> reshareAnnouncement(
+      String masjidId, String announcementId) async {
+    final res = await _dio.post(
+      '/masjids/$masjidId/announcements/$announcementId/reshare',
+    );
+    final data = res.data is Map ? res.data['data'] : null;
+    return data is Map ? Map<String, dynamic>.from(data) : {};
+  }
+
+  Future<Map<String, dynamic>> reshareBroadcastAnnouncement(
+    String id, {
+    String? targetAudience,
+  }) async {
+    await ensureSuperAdminAuth();
+    final res = await _dio.post(
+      '/announcements/broadcasts/$id/reshare',
+      data: {
+        if (targetAudience != null && targetAudience.isNotEmpty)
+          'targetAudience': targetAudience,
+      },
+    );
+    final data = res.data is Map ? res.data['data'] : null;
+    return data is Map ? Map<String, dynamic>.from(data) : {};
   }
 
   Future<Map<String, dynamic>> updateAnnouncement(
@@ -930,6 +1072,13 @@ class ApiService {
     return Map<String, dynamic>.from(res.data['data'] as Map);
   }
 
+  Future<Map<String, dynamic>> submitSandhaUpiPayment(
+      String masjidId, Map<String, dynamic> body) async {
+    final res =
+        await _dio.post('/masjids/$masjidId/sandha/payments/upi', data: body);
+    return Map<String, dynamic>.from(res.data['data'] as Map);
+  }
+
   Future<Map<String, dynamic>> createSandhaPlan(
       String masjidId, Map<String, dynamic> body) async {
     final res = await _dio.post('/masjids/$masjidId/sandha/plans', data: body);
@@ -1143,11 +1292,29 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>?> getUsers(
-      {String? search, int page = 1, int limit = 20}) async {
+      {String? search,
+      String? role,
+      String? associated,
+      String? masjidId,
+      int page = 1,
+      int limit = 20}) async {
     try {
       await ensureSuperAdminAuth();
+      final normalizedRole = role?.trim().toUpperCase();
+      final normalizedAssoc = associated?.trim().toUpperCase();
+      final normalizedMasjid = masjidId?.trim();
       final res = await _dio.get('/users', queryParameters: {
         if (search != null && search.isNotEmpty) 'search': search,
+        if (normalizedRole != null &&
+            normalizedRole.isNotEmpty &&
+            normalizedRole != 'ALL')
+          'role': normalizedRole,
+        if (normalizedAssoc != null &&
+            normalizedAssoc.isNotEmpty &&
+            normalizedAssoc != 'ALL')
+          'associated': normalizedAssoc,
+        if (normalizedMasjid != null && normalizedMasjid.isNotEmpty)
+          'masjidId': normalizedMasjid,
         'page': page,
         'limit': limit,
       });

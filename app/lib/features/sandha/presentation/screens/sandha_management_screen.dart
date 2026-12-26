@@ -343,15 +343,28 @@ class _SandhaManagementScreenState extends State<SandhaManagementScreen>
                                   final m = filteredConnected[i];
                                   final mName = m['name'] ?? 'Member';
                                   final mPhone = m['phone'] ?? '';
+                                  final mAvatarUrl =
+                                      m['avatarUrl']?.toString().trim();
+                                  final hasAvatar = mAvatarUrl != null &&
+                                      mAvatarUrl.isNotEmpty;
                                   return ListTile(
                                     contentPadding: EdgeInsets.zero,
                                     leading: CircleAvatar(
-                                      backgroundColor: AppColors.primaryContainer,
-                                      child: Text(
-                                        mName.isNotEmpty ? mName[0].toUpperCase() : 'M',
-                                        style: const TextStyle(
-                                            color: AppColors.primary, fontWeight: FontWeight.bold),
-                                      ),
+                                      backgroundColor:
+                                          AppColors.primaryContainer,
+                                      backgroundImage: hasAvatar
+                                          ? NetworkImage(mAvatarUrl)
+                                          : null,
+                                      child: hasAvatar
+                                          ? null
+                                          : Text(
+                                              mName.isNotEmpty
+                                                  ? mName[0].toUpperCase()
+                                                  : 'M',
+                                              style: const TextStyle(
+                                                  color: AppColors.primary,
+                                                  fontWeight: FontWeight.bold),
+                                            ),
                                     ),
                                     title: Text(mName, style: const TextStyle(fontWeight: FontWeight.w600)),
                                     subtitle: Text(mPhone),
@@ -468,11 +481,21 @@ class _SandhaManagementScreenState extends State<SandhaManagementScreen>
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     value: method,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Payment Method'),
                     items: const [
-                      DropdownMenuItem(value: 'CASH', child: Text('Cash / ரொக்கம்')),
-                      DropdownMenuItem(value: 'UPI', child: Text('UPI / GPay / PhonePe')),
-                      DropdownMenuItem(value: 'BANK_TRANSFER', child: Text('Bank Transfer / வங்கி')),
+                      DropdownMenuItem(
+                        value: 'CASH',
+                        child: Text('Cash / ரொக்கம்', overflow: TextOverflow.ellipsis),
+                      ),
+                      DropdownMenuItem(
+                        value: 'UPI',
+                        child: Text('UPI / GPay / PhonePe', overflow: TextOverflow.ellipsis),
+                      ),
+                      DropdownMenuItem(
+                        value: 'BANK_TRANSFER',
+                        child: Text('Bank Transfer / வங்கி', overflow: TextOverflow.ellipsis),
+                      ),
                     ],
                     onChanged: (v) {
                       if (v != null) setDialogState(() => method = v);
@@ -965,13 +988,30 @@ class _SandhaManagementScreenState extends State<SandhaManagementScreen>
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 18,
-                  backgroundColor: AppColors.primaryContainer,
-                  child: Text(
-                    name.isNotEmpty ? name[0].toUpperCase() : 'M',
-                    style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold),
-                  ),
+                Builder(
+                  builder: (_) {
+                    final userMap = member['user'];
+                    final avatarUrl =
+                        (userMap is Map ? userMap['avatarUrl'] : null)
+                            ?.toString()
+                            .trim();
+                    final hasAvatar =
+                        avatarUrl != null && avatarUrl.isNotEmpty;
+                    return CircleAvatar(
+                      radius: 18,
+                      backgroundColor: AppColors.primaryContainer,
+                      backgroundImage:
+                          hasAvatar ? NetworkImage(avatarUrl) : null,
+                      child: hasAvatar
+                          ? null
+                          : Text(
+                              name.isNotEmpty ? name[0].toUpperCase() : 'M',
+                              style: const TextStyle(
+                                  color: AppColors.primary,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                    );
+                  },
                 ),
                 const SizedBox(width: 10),
                 Expanded(

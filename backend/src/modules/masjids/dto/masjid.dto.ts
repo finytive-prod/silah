@@ -127,6 +127,12 @@ export class AddMemberDto {
   name?: string;
 }
 
+export class AssociationConsentDto {
+  @ApiProperty({ example: true, description: 'Whether the user confirms association with the masjid' })
+  @IsBoolean()
+  consented: boolean;
+}
+
 export class AssignRoleDto {
   @ApiProperty({ example: '+919876543215', description: 'Phone number of user to assign role' })
   @IsNotEmpty()

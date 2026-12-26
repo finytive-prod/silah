@@ -44,7 +44,7 @@ export class DashboardService {
       this.prisma.masjid.findMany({
         where: { approvalStatus: 'PENDING' },
         include: {
-          creator: { select: { id: true, name: true, phone: true } },
+          creator: { select: { id: true, name: true, phone: true, avatarUrl: true } },
         },
         orderBy: { createdAt: 'desc' },
       }),

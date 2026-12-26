@@ -37,6 +37,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen>
   bool _hasMore = true;
   bool _isLoading = true;
   bool _isLoadingMore = false;
+  bool _isBulkBusy = false;
   bool _autoPlayAudio = false;
   StreamSubscription<Map<String, dynamic>>? _notificationSubscription;
 
@@ -237,6 +238,106 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen>
     }
   }
 
+  Future<void> _markAllRead() async {
+    if (_isBulkBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Mark all as read?'),
+        content: const Text(
+          'All unread notices in your inbox will be moved to the Read tab.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Mark all read'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isBulkBusy = true);
+    try {
+      final count = await ApiService.instance.markAllAnnouncementsRead();
+      if (!mounted) return;
+      await _fetchAnnouncements();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            count > 0
+                ? 'Marked $count notice${count == 1 ? '' : 's'} as read'
+                : 'No unread notices to mark as read',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not mark all notices as read. Try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isBulkBusy = false);
+    }
+  }
+
+  Future<void> _clearAllNotices() async {
+    if (_isBulkBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all notices?'),
+        content: const Text(
+          'All notices will be removed from your inbox (both Unread and Read tabs). This only clears them for your account.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isBulkBusy = true);
+    try {
+      final count =
+          await ApiService.instance.clearAllAnnouncements(status: 'ALL');
+      if (!mounted) return;
+      await _fetchAnnouncements();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            count > 0
+                ? 'Cleared $count notice${count == 1 ? '' : 's'} from your list'
+                : 'Your notices list is already empty',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not clear notices. Try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isBulkBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(languageProvider);
@@ -258,10 +359,50 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen>
             : null,
         title: Text(lang.tr(en: 'Notices', ta: 'அறிவிப்புகள்')),
         actions: [
+          if (_status == 'UNREAD' && _notices.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.done_all_rounded),
+              onPressed: _isBulkBusy ? null : _markAllRead,
+              tooltip: 'Mark all as read',
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => _fetchAnnouncements(refreshing: true),
+            onPressed: _isBulkBusy
+                ? null
+                : () => _fetchAnnouncements(refreshing: true),
             tooltip: 'Refresh',
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More options',
+            enabled: !_isBulkBusy,
+            onSelected: (action) {
+              if (action == 'read_all') _markAllRead();
+              if (action == 'clear_all') _clearAllNotices();
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'read_all',
+                child: Row(
+                  children: [
+                    Icon(Icons.done_all_rounded, size: 20),
+                    SizedBox(width: 10),
+                    Text('Mark all as read'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'clear_all',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_sweep_outlined,
+                        size: 20, color: Colors.red),
+                    SizedBox(width: 10),
+                    Text('Clear all notices',
+                        style: TextStyle(color: Colors.red)),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
         bottom: TabBar(

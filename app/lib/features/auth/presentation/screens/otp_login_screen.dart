@@ -21,8 +21,13 @@ String _formatPhoneNumber(String phone) =>
     phone.startsWith('+') ? phone : '+91 $phone';
 
 class OtpLoginScreen extends ConsumerStatefulWidget {
-  /// Toggle to `true` to require SMS OTP verification before signing in.
-  static bool requireOtpVerification = true;
+  /// Requires SMS OTP verification in release builds (Play Store / AAB / release APK)
+  /// and defaults to `false` in debug/profile builds.
+  /// Override explicitly with `--dart-define=REQUIRE_OTP_VERIFICATION=true|false`.
+  static const bool requireOtpVerification = bool.fromEnvironment(
+    'REQUIRE_OTP_VERIFICATION',
+    defaultValue: kReleaseMode,
+  );
 
   const OtpLoginScreen({super.key});
 
@@ -633,6 +638,15 @@ class _OtpLoginScreenState extends ConsumerState<OtpLoginScreen> {
                 child: TextField(
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(10),
+                  ],
+                  onChanged: (value) {
+                    if (value.length == 10) {
+                      FocusScope.of(context).unfocus();
+                    }
+                  },
                   style: const TextStyle(fontSize: 18, letterSpacing: 1.1),
                   decoration: InputDecoration(
                     border: InputBorder.none,

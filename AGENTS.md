@@ -546,3 +546,43 @@ This section provides the end-to-end technical reference and operational handoff
 - Added `com.google.android.play:app-update-ktx:2.1.0` in `app/android/app/build.gradle.kts`.
 - `MainActivity.kt` integrates `AppUpdateManager` on `MethodChannel('silah/in_app_update')` (`checkForImmediateUpdate`), starts Google Play's full-screen immediate update flow when `UPDATE_AVAILABLE` or `DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS` and `AppUpdateType.IMMEDIATE` is allowed, and resumes in-progress updates automatically in `onResume()`.
 - Flutter `AppUpdateService` (`app/lib/core/services/app_update_service.dart`) wraps the channel call and is invoked from `_InAppNotificationBridge` in `app/lib/app.dart` on app startup and whenever the app resumes from background. Fails silently on non-Android platforms, debug/sideloaded builds, or when Play Services is unavailable.
+
+## Flutter UPI Payment Plugin for Sandha Collection (2026-12-24)
+
+- Implemented a zero-dependency in-repo native UPI payment plugin on `MethodChannel('silah/upi')` instead of abandoned third-party pub.dev UPI packages (AGP 8 / Kotlin 2 / JVM 17 / Android 14+ compatible).
+- **Android native**: `app/android/app/src/main/kotlin/com/finytive/silah/UpiPaymentHandler.kt` wired into `MainActivity.kt` (`configureFlutterEngine`, `onActivityResult`, `onDestroy`).
+  - `getInstalledUpiApps`: queries `ACTION_VIEW` for `upi://pay` and returns deduplicated, sorted apps with PNG icon bytes.
+  - `startUpiTransaction`: launches the selected UPI app with `upi://pay` parameters (`pa`, `pn`, `am`, `cu`, `tn`, `tr`), parses the returned `response` extra case-insensitively (`status`, `txnId`, `txnRef`, `approvalRefNo`, `responseCode`), and normalizes status to `SUCCESS`, `PENDING`, `FAILURE`, or `CANCELLED`.
+- **Platform manifests**:
+  - `app/android/app/src/main/AndroidManifest.xml`: added common UPI app `<package>` entries under `<queries>` alongside the existing `upi` intent query for Android 11–15 package visibility.
+  - `app/ios/Runner/Info.plist`: added `LSApplicationQueriesSchemes` (`upi`, `tez`, `phonepe`, `paytmmp`, `bhim`, `credpay`, `ppe`, `paytm`) for the iOS `url_launcher` fallback.
+- **Flutter service & UI**:
+  - `app/lib/core/services/upi_payment_service.dart`: typed `UpiAppInfo`, `UpiPaymentRequest`, `UpiPaymentResult`, transaction reference generator (`SLH<timestamp><rand>`), Android `MethodChannel` calls, and iOS `url_launcher` fallback (`UpiPaymentStatus.launched`).
+  - `app/lib/features/sandha/presentation/screens/sandha_screen.dart`: **Pay with UPI** now queries installed UPI apps on Android, shows a Material 3 bottom sheet picker with real app icons, launches the chosen app, and automatically submits `SUCCESS`/`PENDING` transactions to the backend for admin verification. Receipt screenshot upload remains available as a fallback.
+- **Backend persistence**:
+  - Added `SubmitUpiPaymentDto` in `backend/src/modules/sandha/dto/sandha.dto.ts` and `POST /v1/masjids/:masjidId/sandha/payments/upi` in `SandhaController`/`SandhaService`.
+  - Enforces family-head-only payment (`assertCanPaySandhaAsFamilyHead`), duplicate-pending checks, and remaining-balance validation. Stores `method: 'UPI'`, `status: PENDING`, `receiptNumber` (`txnId` / `approvalRefNo` / `txnRef`), and structured metadata in `notes` for admin review in the existing Payments & Proof Review tab. No Prisma schema migration was required.
+- **Validation**: `npm --prefix backend run build` passed. `git diff --check` passed.
+
+## Announcement Bulk Actions & Reshare (2026-12-24)
+
+- **OTP build flag**: `OtpLoginScreen.requireOtpVerification` in `app/lib/features/auth/presentation/screens/otp_login_screen.dart` now uses `const bool.fromEnvironment('REQUIRE_OTP_VERIFICATION', defaultValue: kReleaseMode)` so debug/profile builds default to `false` and Play Store release builds automatically default to `true`.
+- **Mark all read & Clear all (all roles)**:
+  - Backend: `PUT /v1/announcements/read-all` (`markAllRead`) and `DELETE /v1/announcements/clear-all?status=ALL|READ|UNREAD` (`hideAllForUser`) in `BroadcastAnnouncementsController` / `AnnouncementsService` update `AnnouncementUserState` per user in a transaction (`updateMany` + `createMany` with `skipDuplicates: true`). Placed above parameterized `:id/*` routes.
+  - Flutter: `AnnouncementsScreen` (`app/lib/features/announcements/presentation/screens/announcements_screen.dart`) adds a **Mark all as read** action button (on Unread tab) plus an overflow menu with **Mark all as read** and **Clear all notices** (with confirmation dialogs), calling `ApiService.markAllAnnouncementsRead()` and `ApiService.clearAllAnnouncements(status: 'ALL')`.
+- **Reshare notification (Masjid Admin & Super Admin)**:
+  - Backend: `POST /v1/masjids/:masjidId/announcements/:id/reshare` (`MasjidRoles(ADMIN, ANNOUNCEMENT)`) and `POST /v1/announcements/broadcasts/:id/reshare` (`Roles('SUPER_ADMIN')`) update `publishedAt` to `now()`, reset `AnnouncementUserState` (`readAt: null, hiddenAt: null`) so recipients see the notice as Unread again, and re-dispatch FCM pushes via shared `sendMasjidNoticePush` / `sendBroadcastPush` helpers. Returns `{ recipientCount, successCount }`.
+  - Flutter: Added **Reshare** icon buttons and confirmation dialogs in `admin_dashboard_screen.dart` (Masjid Admin notices) and `super_admin_dashboard_screen.dart` (Super Admin broadcasts with audience selector: All Users / Masjid Admins / Musallis), calling `ApiService.reshareAnnouncement` / `ApiService.reshareBroadcastAnnouncement`.
+
+## Profile Edit, Masjid Association Consent & Transfer Family Head (2026-12-24)
+
+- **Profile Edit (Name & Photo)**:
+  - Backend: Added `POST /v1/uploads/avatar` in `UploadsController` (authenticated, JPG/PNG/WEBP, max 5 MB, stores in `avatars` folder). Reuses existing `PUT /v1/users/profile` (`UpdateProfileDto`).
+  - Flutter: Added `ApiService.uploadAvatar(filePath)` and `ApiService.updateProfile({name, avatarUrl})` (updates and persists `currentUser` in secure storage). Updated `_buildProfileTab()` in `home_screen.dart` with real `avatarUrl` display and an **Edit Profile** dialog (gallery picker + name field).
+- **Masjid Association Consent (Sandha gating)**:
+  - Schema/SQL: Added `isAssociated` (`Boolean @default(false)`) and `associationConsentAt` (`DateTime?`) to `Membership` in `backend/prisma/schema.prisma` and repeatable SQL `backend/prisma/manual-schema-updates/2026-12-24-membership-association-consent.sql`.
+  - Backend: Added `POST /v1/masjids/:id/association-consent` (`AssociationConsentDto { consented: boolean }`). `getMyMasjids` and `getMembers` now return `isAssociated` / `associationConsentAt`. `SandhaService.submitPaymentProof` and `submitUpiPayment` enforce `assertMasjidAssociationConsent`.
+  - Flutter: Added consent checkbox cards in `SandhaScreen` and `FamilyMembersScreen`, gating Sandha payment actions until the member confirms association. Masjid Admin Members tab displays `Associated` / `Pending consent` badges.
+- **Transfer Family Head**:
+  - Backend: Added `POST /v1/users/family/transfer-head` (`TransferFamilyHeadDto { memberId, previousHeadRelationship? }`) in `UsersController` / `UsersService`. Requires target member to have a linked Silah account (auto-links by phone if possible), re-parents all other members under the new head, removes the promoted member's subordinate row, and inserts the previous head as a member under the new head inside a Prisma transaction.
+  - Flutter: Added `ApiService.transferFamilyHead` and a **Make Family Head** button + confirmation dialog (with relationship picker for the previous head) on each member card in `FamilyMembersScreen`.
