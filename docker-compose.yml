@@ -28,7 +28,7 @@ services:
     environment:
       PORT: ${BACKEND_INTERNAL_PORT}
     volumes:
-      - silah_uploads:/app/uploads
+      - silah_uploads:${UPLOADS_DIR}
     deploy:
       resources:
         limits:
@@ -36,7 +36,7 @@ services:
         reservations:
           memory: ${BACKEND_MEM_RESERVATION}
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:' + process.env.PORT + '/' + process.env.API_PREFIX + '/health', { signal: AbortSignal.timeout(4000) }).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      test: [ "CMD-SHELL", "node -e \"fetch('http://127.0.0.1:' + process.env.PORT + '/' + process.env.API_PREFIX + '/health', { signal: AbortSignal.timeout(4000) }).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\"" ]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -78,7 +78,7 @@ services:
       silah-backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider \"http://127.0.0.1:$$WEB_INTERNAL_PORT/healthz\""]
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider \"http://127.0.0.1:$$WEB_INTERNAL_PORT/healthz\"" ]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -97,4 +97,3 @@ networks:
 
 volumes:
   silah_uploads:
-    name: silah_uploads

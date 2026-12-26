@@ -54,6 +54,10 @@ COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
 COPY --chown=node:node --from=builder /app/dist/src ./dist/src
 RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
 
+# Pre-create writable uploads directory owned by node (UID 1000) for local media/voice files
+RUN mkdir -p /app/uploads \
+  && chown -R node:node /app/uploads
+
 USER node
 EXPOSE 8281
 
