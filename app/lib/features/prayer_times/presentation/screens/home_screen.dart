@@ -1,9 +1,11 @@
 import 'package:masjid_namaz_app/core/constants/app_colors.dart';
 import 'package:masjid_namaz_app/core/constants/feature_flags.dart';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:masjid_namaz_app/core/network/api_service.dart';
@@ -33,6 +35,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedTabIndex = 0;
+  int _masjidTabRefreshTrigger = 0;
   int _noticeRefreshVersion = 0;
   String? _openedAnnouncementId;
   String? _openedNotificationMasjidId;
@@ -46,6 +49,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   bool _prayerAlarmsEnabled = false;
   bool _prayerAlarmBusy = false;
   String? _prayerAlarmTimesSignature;
+  bool _isFamilyHead = false;
 
   @override
   void initState() {
@@ -53,6 +57,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.addObserver(this);
     _loadInitialData();
     _loadPrayerAlarmState();
+    _loadFamilyRole();
     _notificationSubscription =
         NotificationService.instance.notificationEvents.listen((event) {
       if (event['opened'] == true && mounted) {
@@ -264,7 +269,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           index: _selectedTabIndex,
           children: [
             _buildHomeTab(),
-            const ConnectMasjidScreen(),
+            ConnectMasjidScreen(refreshTrigger: _masjidTabRefreshTrigger),
             QiblaScreen(onBack: () => setState(() => _selectedTabIndex = 0)),
             AnnouncementsScreen(
               key: ValueKey('notices-$_noticeRefreshVersion'),
@@ -287,6 +292,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return NavigationBar(
       selectedIndex: _selectedTabIndex,
       onDestinationSelected: (index) {
+        if (index == 1 && _selectedTabIndex != 1) {
+          _masjidTabRefreshTrigger++;
+        }
         if (index == 3 && _selectedTabIndex != 3) {
           _noticeRefreshVersion++;
         }
@@ -324,6 +332,110 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   // MAIN HOME VIEW: Reactive from Provider & Backend Only
+  Future<void> _loadFamilyRole() async {
+    try {
+      final info = await ApiService.instance.getFamilyInfo();
+      if (!mounted) return;
+      final isHead = info['role'] == 'HEAD';
+      if (isHead != _isFamilyHead) {
+        setState(() => _isFamilyHead = isHead);
+      }
+    } catch (_) {
+      // Keep default silently when family status cannot be fetched.
+    }
+  }
+
+  Widget _buildWelcomeGreeting() {
+    final user = ApiService.instance.currentUser;
+    final rawName = user?['name']?.toString().trim() ?? '';
+    final avatarUrl = user?['avatarUrl']?.toString().trim();
+    final hasAvatar = avatarUrl != null && avatarUrl.isNotEmpty;
+    final greetingTitle = rawName.isNotEmpty ? 'Welcome, $rawName' : 'Welcome';
+
+    return Row(
+      children: [
+        CircleAvatar(
+          radius: 18,
+          backgroundColor: AppColors.primaryContainer,
+          backgroundImage: hasAvatar ? NetworkImage(avatarUrl) : null,
+          child: hasAvatar
+              ? null
+              : const Icon(Icons.person, size: 18, color: AppColors.primary),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Assalamu Alaikum',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              Text(
+                greetingTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_isFamilyHead) ...[
+          const SizedBox(width: 8),
+          InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const FamilyMembersScreen(),
+              ),
+            ).then((_) => _loadFamilyRole()),
+            child: Tooltip(
+              message: 'Family Head',
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryContainer,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: AppColors.primary.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.family_restroom_outlined,
+                      size: 16,
+                      color: AppColors.primary,
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      'Head',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildHomeTab() {
     final prayerState = ref.watch(prayerTimesProvider);
 
@@ -382,6 +494,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  _buildWelcomeGreeting(),
+                  const SizedBox(height: 12),
+
                   // Header Row: Prayer timings & Hanafi selector
                   _buildPrayerTimingsHeader(),
                   const SizedBox(height: 16),
@@ -972,18 +1087,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      next.name,
-                      style: GoogleFonts.cormorantGaramond(
-                        fontSize: 44,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                        height: 1.05,
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          next.name,
+                          maxLines: 1,
+                          style: GoogleFonts.cormorantGaramond(
+                            fontSize: 44,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                            height: 1.05,
+                          ),
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 10),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 7),
+                          horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
                         color: AppColors.primaryDark,
                         borderRadius: BorderRadius.circular(20),
@@ -999,6 +1122,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             isLocalTimes
                                 ? 'Prayer in $prayerTimeStr'
                                 : 'Iqamah in $iqamahTimeStr',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: AppColors.primaryContainer,
                               fontSize: 12,
@@ -1322,7 +1447,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           Row(
             children: [
               Expanded(
-                flex: 4,
+                flex: 5,
                 child: Text(
                   'PRAYER',
                   style: TextStyle(
@@ -1465,23 +1590,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       child: Row(
         children: [
           Expanded(
-            flex: 4,
+            flex: 5,
             child: Row(
               children: [
                 Icon(icon,
                     size: 16,
                     color: isNext ? AppColors.primary : Colors.grey.shade600),
-                const SizedBox(width: 8),
-                Text(
-                  name,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: isNext ? FontWeight.bold : FontWeight.w600,
-                    color: isNext ? AppColors.primary : Colors.black87,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: isNext ? FontWeight.bold : FontWeight.w600,
+                      color: isNext ? AppColors.primary : Colors.black87,
+                    ),
                   ),
                 ),
                 if (isNext) ...[
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
@@ -1815,10 +1944,202 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   // Profile Tab (Tab 4)
+  Future<void> _openEditProfileDialog() async {
+    final user = ApiService.instance.currentUser;
+    final nameController =
+        TextEditingController(text: (user?['name'] ?? '').toString());
+    final addressController =
+        TextEditingController(text: (user?['address'] ?? '').toString());
+    final currentAvatarUrl = user?['avatarUrl']?.toString().trim();
+    String? pickedImagePath;
+    bool saving = false;
+    String? errorMessage;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Edit Profile'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  onTap: saving
+                      ? null
+                      : () async {
+                          final picked = await ImagePicker().pickImage(
+                            source: ImageSource.gallery,
+                            imageQuality: 85,
+                            maxWidth: 1024,
+                          );
+                          if (picked != null) {
+                            setDialogState(() => pickedImagePath = picked.path);
+                          }
+                        },
+                  child: Stack(
+                    alignment: Alignment.bottomRight,
+                    children: [
+                      CircleAvatar(
+                        radius: 44,
+                        backgroundColor: AppColors.primaryContainer,
+                        backgroundImage: pickedImagePath != null
+                            ? FileImage(File(pickedImagePath!)) as ImageProvider
+                            : (currentAvatarUrl != null &&
+                                    currentAvatarUrl.isNotEmpty)
+                                ? NetworkImage(currentAvatarUrl)
+                                : null,
+                        child: (pickedImagePath == null &&
+                                (currentAvatarUrl == null ||
+                                    currentAvatarUrl.isEmpty))
+                            ? const Icon(Icons.person,
+                                size: 46, color: AppColors.primary)
+                            : null,
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        child: const Icon(
+                          Icons.camera_alt_outlined,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final picked = await ImagePicker().pickImage(
+                            source: ImageSource.gallery,
+                            imageQuality: 85,
+                            maxWidth: 1024,
+                          );
+                          if (picked != null) {
+                            setDialogState(() => pickedImagePath = picked.path);
+                          }
+                        },
+                  icon: const Icon(Icons.photo_library_outlined, size: 18),
+                  label: const Text('Choose photo'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nameController,
+                  enabled: !saving,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Full Name *',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: addressController,
+                  enabled: !saving,
+                  maxLines: 2,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Address',
+                    hintText: 'Enter your address',
+                    prefixIcon: Icon(Icons.location_on_outlined),
+                  ),
+                ),
+                if (errorMessage != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    errorMessage!,
+                    style: const TextStyle(
+                      color: AppColors.emergency,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final trimmedName = nameController.text.trim();
+                      if (trimmedName.isEmpty) {
+                        setDialogState(
+                            () => errorMessage = 'Please enter your name.');
+                        return;
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        errorMessage = null;
+                      });
+                      try {
+                        String? uploadedAvatarUrl;
+                        if (pickedImagePath != null) {
+                          uploadedAvatarUrl = await ApiService.instance
+                              .uploadAvatar(pickedImagePath!);
+                        }
+                        await ApiService.instance.updateProfile(
+                          name: trimmedName,
+                          address: addressController.text.trim(),
+                          avatarUrl: uploadedAvatarUrl,
+                        );
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext, true);
+                        }
+                      } catch (e) {
+                        setDialogState(() {
+                          saving = false;
+                          errorMessage = ApiService.getErrorMessage(
+                            e,
+                            fallback: 'Could not update your profile.',
+                          );
+                        });
+                      }
+                    },
+              child: saving
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameController.dispose();
+    addressController.dispose();
+    if (saved == true && mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile updated successfully.')),
+      );
+    }
+  }
+
   Widget _buildProfileTab() {
     final user = ApiService.instance.currentUser;
-    final userName = user?['name'] ?? 'User';
-    final userPhone = user?['phone'] ?? '';
+    final userName = (user?['name'] ?? 'User').toString();
+    final userPhone = (user?['phone'] ?? '').toString();
+    final userAddress = (user?['address'] ?? '').toString().trim();
+    final avatarUrl = user?['avatarUrl']?.toString().trim();
     final isMasjidAdmin = ApiService.instance.isMasjidAdmin;
     final isSuperAdmin = ApiService.instance.isSuperAdmin;
 
@@ -1827,22 +2148,83 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         title: const AppLanguageText('My Profile'),
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: 'Edit Profile',
+            onPressed: _openEditProfileDialog,
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
-            const CircleAvatar(
-              radius: 40,
-              backgroundColor: AppColors.primaryContainer,
-              child: Icon(Icons.person, size: 48, color: AppColors.primary),
+            GestureDetector(
+              onTap: _openEditProfileDialog,
+              child: Stack(
+                alignment: Alignment.bottomRight,
+                children: [
+                  CircleAvatar(
+                    radius: 44,
+                    backgroundColor: AppColors.primaryContainer,
+                    backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
+                        ? NetworkImage(avatarUrl)
+                        : null,
+                    child: (avatarUrl == null || avatarUrl.isEmpty)
+                        ? const Icon(Icons.person,
+                            size: 48, color: AppColors.primary)
+                        : null,
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    child: const Icon(
+                      Icons.camera_alt_outlined,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
             Text(userName,
                 style:
                     const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
             Text(userPhone, style: const TextStyle(color: Colors.grey)),
-            const SizedBox(height: 20),
+            if (userAddress.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.location_on_outlined,
+                      size: 16, color: AppColors.textSecondary),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      userAddress,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: _openEditProfileDialog,
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Edit Name & Photo'),
+            ),
+            const SizedBox(height: 14),
 
             // ROLE SWITCHER BUTTON
             if (isMasjidAdmin || isSuperAdmin) ...[
@@ -2180,6 +2562,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   void _showMasjidSelector() {
+    String? leavingMasjidId;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -2248,7 +2631,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             child: CircularProgressIndicator(
                                 color: AppColors.primary));
                       }
-                      final myMasjids = snapshot.data ?? [];
+                      final myMasjids = (snapshot.data ?? [])
+                          .whereType<Map>()
+                          .map((e) => Map<String, dynamic>.from(e))
+                          .where((m) => m['isMember'] != false)
+                          .toList();
                       final localSelected =
                           ref.read(prayerTimesProvider).isLocalTimes;
                       final localIndex =
@@ -2385,63 +2772,117 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                 ),
                                 // Exit / Leave Masjid Option
                                 IconButton(
-                                  icon: const Icon(Icons.logout,
-                                      size: 20, color: Colors.redAccent),
-                                  tooltip: 'Exit / Leave Masjid',
-                                  onPressed: () async {
-                                    final confirm = await showDialog<bool>(
-                                      context: context,
-                                      builder: (c) => AlertDialog(
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(16)),
-                                        title: const Text('Exit Masjid?'),
-                                        content: Text(
-                                            'Are you sure you want to remove "${m['name']}" from your joined masjids list?'),
-                                        actions: [
-                                          TextButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(c, false),
-                                              child: const Text('Cancel')),
-                                          ElevatedButton(
-                                            style: ElevatedButton.styleFrom(
-                                                backgroundColor: Colors.red,
-                                                foregroundColor: Colors.white),
-                                            onPressed: () =>
-                                                Navigator.pop(c, true),
-                                            child: const Text('Exit'),
+                                  icon: leavingMasjidId == m['id']?.toString()
+                                      ? const SizedBox.square(
+                                          dimension: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.redAccent,
                                           ),
-                                        ],
-                                      ),
-                                    );
+                                        )
+                                      : const Icon(Icons.logout,
+                                          size: 20, color: Colors.redAccent),
+                                  tooltip: 'Exit / Leave Masjid',
+                                  onPressed: leavingMasjidId != null
+                                      ? null
+                                      : () async {
+                                          final confirm =
+                                              await showDialog<bool>(
+                                            context: context,
+                                            builder: (c) => AlertDialog(
+                                              shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          16)),
+                                              title: const Text('Exit Masjid?'),
+                                              content: Text(
+                                                  'Are you sure you want to remove "${m['name']}" from your joined masjids list?'),
+                                              actions: [
+                                                TextButton(
+                                                    onPressed: () =>
+                                                        Navigator.pop(c, false),
+                                                    child:
+                                                        const Text('Cancel')),
+                                                ElevatedButton(
+                                                  style:
+                                                      ElevatedButton.styleFrom(
+                                                          backgroundColor:
+                                                              Colors.red,
+                                                          foregroundColor:
+                                                              Colors.white),
+                                                  onPressed: () =>
+                                                      Navigator.pop(c, true),
+                                                  child: const Text('Exit'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
 
-                                    if (confirm == true) {
-                                      await ApiService.instance
-                                          .leaveMasjid(m['id']);
-                                      setSheetState(() {});
-                                      if (isSelected) {
-                                        // Switch to another joined masjid if available
-                                        final remaining = await ApiService
-                                            .instance
-                                            .getMyMasjids();
-                                        if (remaining.isNotEmpty) {
-                                          await ref
-                                              .read(
-                                                  prayerTimesProvider.notifier)
-                                              .switchMasjid(remaining.first
-                                                  as Map<String, dynamic>);
-                                        }
-                                      }
-                                      if (mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                              content:
-                                                  Text('Left "${m['name']}"')),
-                                        );
-                                      }
-                                    }
-                                  },
+                                          if (confirm != true) return;
+                                          final targetId =
+                                              m['id']?.toString();
+                                          setSheetState(
+                                              () => leavingMasjidId = targetId);
+                                          try {
+                                            await ApiService.instance
+                                                .leaveMasjid(m['id']);
+                                            final remaining = await ApiService
+                                                .instance
+                                                .getMyMasjids();
+                                            final remainingMembers = remaining
+                                                .whereType<Map>()
+                                                .where((item) =>
+                                                    item['isMember'] != false)
+                                                .toList();
+                                            if (isSelected) {
+                                              if (remainingMembers.isNotEmpty) {
+                                                await ref
+                                                    .read(prayerTimesProvider
+                                                        .notifier)
+                                                    .switchMasjid(Map<String,
+                                                            dynamic>.from(
+                                                        remainingMembers
+                                                            .first));
+                                              } else {
+                                                await ref
+                                                    .read(prayerTimesProvider
+                                                        .notifier)
+                                                    .selectLocalTimes();
+                                              }
+                                            } else {
+                                              await ref
+                                                  .read(prayerTimesProvider
+                                                      .notifier)
+                                                  .refreshFromBackend();
+                                            }
+                                            if (mounted) {
+                                              setState(() =>
+                                                  _masjidTabRefreshTrigger++);
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                SnackBar(
+                                                    content: Text(
+                                                        'Left "${m['name']}"')),
+                                              );
+                                            }
+                                          } catch (e) {
+                                            if (mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                SnackBar(
+                                                    content: Text(ApiService
+                                                        .getErrorMessage(e,
+                                                            fallback:
+                                                                'Could not leave masjid.'))),
+                                              );
+                                            }
+                                          } finally {
+                                            if (ctx.mounted) {
+                                              setSheetState(() =>
+                                                  leavingMasjidId = null);
+                                            }
+                                          }
+                                        },
                                 ),
                               ],
                             ),
@@ -2487,7 +2928,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       ),
                       icon: const Icon(Icons.add, size: 20),
                       label: const Text(
-                        ' Search & Add',
+                        'Search & Add',
                         style: TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 13),
                       ),

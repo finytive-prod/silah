@@ -10,9 +10,11 @@ import '../../../../core/l10n/language_provider.dart';
 import '../../../../core/network/api_service.dart';
 import '../../../prayer_times/data/prayer_times_provider.dart';
 import '../../../prayer_times/presentation/screens/home_screen.dart';
+import 'masjid_details_screen.dart';
 
 class ConnectMasjidScreen extends ConsumerStatefulWidget {
-  const ConnectMasjidScreen({super.key});
+  final int refreshTrigger;
+  const ConnectMasjidScreen({super.key, this.refreshTrigger = 0});
 
   @override
   ConsumerState<ConnectMasjidScreen> createState() =>
@@ -58,6 +60,14 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
   }
 
   @override
+  void didUpdateWidget(covariant ConnectMasjidScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshTrigger != widget.refreshTrigger) {
+      _loadConnectedMasjids();
+    }
+  }
+
+  @override
   void dispose() {
     _tabController.dispose();
     _scannerController?.dispose();
@@ -79,6 +89,20 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
     }
   }
 
+  List<dynamic> get _orderedFilteredMasjids {
+    final connected = <dynamic>[];
+    final others = <dynamic>[];
+    for (final masjid in _filteredMasjids) {
+      final id = masjid['id']?.toString();
+      if (id != null && _connectedMasjidIds.contains(id)) {
+        connected.add(masjid);
+      } else {
+        others.add(masjid);
+      }
+    }
+    return [...connected, ...others];
+  }
+
   Future<void> _loadConnectedMasjids() async {
     final masjids = await ApiService.instance.getMyMasjids();
     if (!mounted) return;
@@ -87,6 +111,7 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
         ..clear()
         ..addAll(masjids
             .whereType<Map<String, dynamic>>()
+            .where((masjid) => masjid['isMember'] != false)
             .map((masjid) => masjid['id']?.toString())
             .whereType<String>());
       _isLoadingConnectedMasjids = false;
@@ -245,61 +270,43 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
     });
   }
 
+  Future<void> _openMasjidDetails(
+    String masjidId, {
+    Map<String, dynamic>? initialMasjid,
+  }) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MasjidDetailsScreen(
+          masjidId: masjidId,
+          initialMasjid: initialMasjid,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _loadConnectedMasjids();
+  }
+
   Future<void> _handleJoinMasjid(String masjidId, String masjidName) async {
     if (_isProcessing) return;
-    setState(() {
-      _isProcessing = true;
-      _connectingMasjidId = masjidId;
-    });
-
-    await _completeMasjidJoin(masjidId, masjidName);
+    final masjid = _allMasjids.cast<Map<String, dynamic>?>().firstWhere(
+          (item) => item?['id']?.toString() == masjidId,
+          orElse: () => null,
+        );
+    await _openMasjidDetails(masjidId, initialMasjid: masjid);
   }
 
   Future<void> _completeMasjidJoin(String masjidId, String masjidName) async {
-    try {
-      await ApiService.instance.joinMasjid(masjidId, isPrimary: true);
-      if (mounted) {
-        setState(() => _connectedMasjidIds.add(masjidId));
-      }
-      final masjid = _allMasjids.cast<Map<String, dynamic>?>().firstWhere(
-            (item) => item?['id']?.toString() == masjidId,
-            orElse: () => null,
-          );
-      if (masjid != null) {
-        await ref.read(prayerTimesProvider.notifier).switchMasjid(masjid);
-      } else {
-        await ref
-            .read(prayerTimesProvider.notifier)
-            .refreshFromBackend(specificMasjidId: masjidId);
-      }
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: Colors.green.shade800,
-          content: Text('Alhamdulillah! Connected to "$masjidName" successfully.'),
-        ),
-      );
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isProcessing = false;
-          _connectingMasjidId = null;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: Colors.red.shade800,
-            content: Text(ApiService.getErrorMessage(e,
-                fallback: 'Failed to connect to masjid')),
-          ),
-        );
-      }
+    if (mounted) {
+      setState(() {
+        _isProcessing = false;
+        _connectingMasjidId = null;
+      });
     }
+    final masjid = _allMasjids.cast<Map<String, dynamic>?>().firstWhere(
+          (item) => item?['id']?.toString() == masjidId,
+          orElse: () => null,
+        );
+    await _openMasjidDetails(masjidId, initialMasjid: masjid);
   }
 
   Future<void> _openMasjidLocation(Map<String, dynamic> masjid) async {
@@ -607,7 +614,7 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
                                     );
                                   }
                                   return _buildMasjidResultCard(
-                                    _filteredMasjids[index],
+                                    _orderedFilteredMasjids[index],
                                     lang,
                                   );
                                 },
@@ -705,11 +712,16 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
       margin: const EdgeInsets.only(bottom: 8),
       elevation: 0,
       color: Colors.white,
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: const BorderSide(color: AppColors.outline),
       ),
-      child: Padding(
+      child: InkWell(
+        onTap: masjidId == null
+            ? null
+            : () => _openMasjidDetails(masjidId, initialMasjid: map),
+        child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -855,6 +867,7 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
               ],
             ),
           ],
+        ),
         ),
       ),
     );

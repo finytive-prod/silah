@@ -13,6 +13,7 @@ import {
   EnrollMemberDto,
   RecordPaymentDto,
   SubmitPaymentProofDto,
+  SubmitUpiPaymentDto,
 } from './dto/sandha.dto';
 
 @Injectable()
@@ -69,7 +70,7 @@ export class SandhaService {
         autoLinked: !!existingUser,
         linkedAt: existingUser ? new Date() : null,
       },
-      include: { user: { select: { id: true, name: true, phone: true } } },
+      include: { user: { select: { id: true, name: true, phone: true, avatarUrl: true } } },
     });
   }
 
@@ -106,6 +107,7 @@ export class SandhaService {
             id: true,
             name: true,
             phone: true,
+            avatarUrl: true,
           },
         },
         payments: {
@@ -210,6 +212,7 @@ export class SandhaService {
     dto: SubmitPaymentProofDto,
   ) {
     await this.assertCanPaySandhaAsFamilyHead(userId);
+    await this.assertMasjidAssociationConsent(masjidId, userId);
     const member = await this.prisma.sandhaPlanMember.findFirst({
       where: { id: dto.planMemberId, userId, plan: { masjidId, isActive: true } },
       include: { plan: true },
@@ -263,6 +266,90 @@ export class SandhaService {
         status: PaymentStatus.PENDING,
         receiptNumber: dto.receiptNumber,
         proofPath: dto.proofPath,
+        periodStart,
+        periodEnd,
+        recordedBy: userId,
+        paidAt: new Date(),
+      },
+    });
+  }
+
+  async submitUpiPayment(
+    masjidId: string,
+    userId: string,
+    dto: SubmitUpiPaymentDto,
+  ) {
+    await this.assertCanPaySandhaAsFamilyHead(userId);
+    await this.assertMasjidAssociationConsent(masjidId, userId);
+    const member = await this.prisma.sandhaPlanMember.findFirst({
+      where: { id: dto.planMemberId, userId, plan: { masjidId, isActive: true } },
+      include: { plan: true },
+    });
+    if (!member) {
+      throw new ForbiddenException('This Sandha plan is not linked to your account.');
+    }
+    this.assertValidPeriod(dto.periodStart, dto.periodEnd);
+    if (dto.amount <= 0) {
+      throw new BadRequestException('Payment amount must be greater than zero.');
+    }
+
+    const periodStart = new Date(`${dto.periodStart}T00:00:00.000Z`);
+    const periodEnd = new Date(`${dto.periodEnd}T00:00:00.000Z`);
+    const [pending, paid] = await Promise.all([
+      this.prisma.sandhaPayment.findFirst({
+        where: {
+          planMemberId: member.id,
+          periodStart,
+          status: PaymentStatus.PENDING,
+        },
+        select: { id: true },
+      }),
+      this.prisma.sandhaPayment.aggregate({
+        where: {
+          planMemberId: member.id,
+          periodStart,
+          status: { in: [PaymentStatus.PAID, PaymentStatus.PARTIAL] },
+        },
+        _sum: { amount: true },
+      }),
+    ]);
+    if (pending) {
+      throw new ConflictException(
+        'A payment for this month is already waiting for admin review.',
+      );
+    }
+    const balance = Number(member.plan.amount) - Number(paid._sum.amount ?? 0);
+    if (dto.amount > balance + 0.009) {
+      throw new BadRequestException(
+        `Amount exceeds the remaining Sandha balance of ₹${Math.max(balance, 0).toFixed(2)}.`,
+      );
+    }
+
+    const receiptCandidate = (
+      dto.txnId?.trim() ||
+      dto.approvalRefNo?.trim() ||
+      dto.txnRef.trim()
+    ).slice(0, 50);
+
+    const noteParts = [
+      `UPI intent (${dto.upiStatus})`,
+      dto.appName?.trim() ? `App: ${dto.appName.trim()}` : '',
+      dto.txnRef?.trim() ? `Ref: ${dto.txnRef.trim()}` : '',
+      dto.txnId?.trim() ? `Txn ID: ${dto.txnId.trim()}` : '',
+      dto.approvalRefNo?.trim() ? `Approval: ${dto.approvalRefNo.trim()}` : '',
+      dto.responseCode?.trim() ? `Code: ${dto.responseCode.trim()}` : '',
+    ].filter(Boolean);
+
+    return this.prisma.sandhaPayment.create({
+      data: {
+        planId: member.planId,
+        planMemberId: member.id,
+        userId,
+        amount: dto.amount,
+        method: 'UPI',
+        status: PaymentStatus.PENDING,
+        receiptNumber: receiptCandidate,
+        notes: noteParts.join(' · '),
         periodStart,
         periodEnd,
         recordedBy: userId,
@@ -330,7 +417,7 @@ export class SandhaService {
               id: true,
               name: true,
               phone: true,
-              user: { select: { id: true, name: true, phone: true } },
+              user: { select: { id: true, name: true, phone: true, avatarUrl: true } },
             },
           },
           verifier: { select: { id: true, name: true } },
@@ -431,6 +518,23 @@ export class SandhaService {
 
   private escapeRegExp(value: string) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private async assertMasjidAssociationConsent(masjidId: string, userId: string) {
+    const membership = await this.prisma.membership.findUnique({
+      where: {
+        idx_memberships_unique: {
+          userId,
+          masjidId,
+        },
+      },
+      select: { isAssociated: true },
+    });
+    if (!membership || !membership.isAssociated) {
+      throw new ForbiddenException(
+        'Please confirm your association with this masjid before paying Sandha.',
+      );
+    }
   }
 
   private async assertCanPaySandhaAsFamilyHead(userId: string) {

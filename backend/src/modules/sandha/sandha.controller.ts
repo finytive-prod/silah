@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Body, Param, UseGuards, Put, Delete, Query, ParseIntPipe, DefaultValuePipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { SandhaService } from './sandha.service';
-import { CreateSandhaPlanDto, EnrollMemberDto, RecordPaymentDto, ReviewPaymentDto, SubmitPaymentProofDto } from './dto/sandha.dto';
+import { CreateSandhaPlanDto, EnrollMemberDto, RecordPaymentDto, ReviewPaymentDto, SubmitPaymentProofDto, SubmitUpiPaymentDto } from './dto/sandha.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { MasjidRoleGuard } from '../../common/guards/masjid-role.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -96,6 +96,18 @@ export class SandhaController {
   @ApiBearerAuth()
   async submitPaymentProof(@Param('masjidId') masjidId: string, @CurrentUser('id') userId: string, @Body() dto: SubmitPaymentProofDto) {
     return this.sandhaService.submitPaymentProof(masjidId, userId, dto);
+  }
+
+  @Post('payments/upi')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Submit a member UPI intent transaction for admin verification' })
+  async submitUpiPayment(
+    @Param('masjidId') masjidId: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: SubmitUpiPaymentDto,
+  ) {
+    return this.sandhaService.submitUpiPayment(masjidId, userId, dto);
   }
 
   @Get('admin/payments')

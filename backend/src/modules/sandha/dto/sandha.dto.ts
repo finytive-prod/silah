@@ -129,6 +129,62 @@ export class SubmitPaymentProofDto {
   receiptNumber?: string;
 }
 
+export class SubmitUpiPaymentDto {
+  @ApiProperty({ example: 'uuid-of-plan-member' })
+  @IsNotEmpty()
+  @IsString()
+  planMemberId: string;
+
+  @ApiProperty({ example: 500 })
+  @IsNumber()
+  @Min(0.01)
+  amount: number;
+
+  @ApiProperty({ example: '2026-11-01' })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  periodStart: string;
+
+  @ApiProperty({ example: '2026-11-30' })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  periodEnd: string;
+
+  @ApiProperty({ example: 'SLH202612241030001234' })
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(80)
+  txnRef: string;
+
+  @ApiPropertyOptional({ example: 'CICAgICAgICAgICAg' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  txnId?: string;
+
+  @ApiPropertyOptional({ example: '435912345678' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  approvalRefNo?: string;
+
+  @ApiPropertyOptional({ example: '00' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  responseCode?: string;
+
+  @ApiProperty({ enum: ['SUCCESS', 'PENDING'] })
+  @IsIn(['SUCCESS', 'PENDING'])
+  upiStatus: 'SUCCESS' | 'PENDING';
+
+  @ApiPropertyOptional({ example: 'Google Pay' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  appName?: string;
+}
+
 export class ReviewPaymentDto {
   @ApiProperty({ enum: ['APPROVE', 'REJECT'] })
   @IsIn(['APPROVE', 'REJECT'])

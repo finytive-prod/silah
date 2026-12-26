@@ -40,6 +40,26 @@ export class BroadcastAnnouncementsController {
     });
   }
 
+  @Put('read-all')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Mark all unread visible notices as read for the current user' })
+  async markAllRead(@CurrentUser('id') userId: string) {
+    return this.announcementsService.markAllRead(userId);
+  }
+
+  @Delete('clear-all')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Hide all visible notices from only the current user' })
+  @ApiQuery({ name: 'status', required: false, enum: ['ALL', 'READ', 'UNREAD'] })
+  async hideAllForUser(
+    @CurrentUser('id') userId: string,
+    @Query('status') status?: string,
+  ) {
+    return this.announcementsService.hideAllForUser(userId, status);
+  }
+
   @Put(':id/read-state')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
@@ -99,6 +119,18 @@ export class BroadcastAnnouncementsController {
     return this.announcementsService.updateBroadcast(id, dto);
   }
 
+  @Post('broadcasts/:id/reshare')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SUPER_ADMIN')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Super Admin: Resend push notification for an existing broadcast' })
+  async reshareBroadcast(
+    @Param('id') id: string,
+    @Body() body?: { targetAudience?: string },
+  ) {
+    return this.announcementsService.reshareBroadcast(id, body?.targetAudience);
+  }
+
   @Delete('broadcasts/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SUPER_ADMIN')
@@ -153,6 +185,18 @@ export class MasjidAnnouncementsController {
     @Body() dto: UpdateAnnouncementDto,
   ) {
     return this.announcementsService.update(masjidId, id, dto);
+  }
+
+  @Post(':id/reshare')
+  @UseGuards(JwtAuthGuard, MasjidRoleGuard)
+  @MasjidRoles(RoleType.ADMIN, RoleType.ANNOUNCEMENT)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Resend push notification for an existing masjid notice' })
+  async reshareAnnouncement(
+    @Param('masjidId') masjidId: string,
+    @Param('id') id: string,
+  ) {
+    return this.announcementsService.reshareMasjidAnnouncement(masjidId, id);
   }
 
   @Delete(':id')

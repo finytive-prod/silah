@@ -69,6 +69,38 @@ export class UploadsController {
     return res.sendFile(filePath);
   }
 
+  @Post('avatar')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Upload a profile photo (JPG, PNG, or WEBP, max 5 MB)' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }),
+  )
+  async uploadAvatar(
+    @UploadedFile() file: FileUploadPayload,
+    @Req() req: Request,
+  ) {
+    if (!file) {
+      throw new BadRequestException('File is required');
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      throw new BadRequestException('Upload a JPG, PNG, or WEBP profile photo.');
+    }
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const protocol =
+      (Array.isArray(forwardedProto)
+        ? forwardedProto[0]
+        : forwardedProto?.split(',')[0])?.trim() ||
+      req.protocol ||
+      'http';
+    const host = req.get('host');
+    const baseUrl = host ? `${protocol}://${host}` : undefined;
+    return this.uploadsService.uploadFile(file, 'avatars', baseUrl);
+  }
+
   @Post('sandha-proof')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

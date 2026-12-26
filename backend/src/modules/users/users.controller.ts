@@ -1,7 +1,7 @@
 import { Controller, Get, Put, Post, Delete, Patch, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { UsersService } from './users.service';
-import { UpdateProfileDto, CreateUserDto, AddFamilyMemberDto } from './dto/users.dto';
+import { UpdateProfileDto, CreateUserDto, AddFamilyMemberDto, UpdateFamilyMemberDto, TransferFamilyHeadDto } from './dto/users.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -38,6 +38,29 @@ export class UsersController {
     return this.usersService.addFamilyMember(userId, dto);
   }
 
+  @Post('family/transfer-head')
+  @ApiOperation({ summary: 'Transfer Family Head role to another linked family member' })
+  async transferFamilyHead(
+    @CurrentUser('id') userId: string,
+    @Body() dto: TransferFamilyHeadDto,
+  ) {
+    return this.usersService.transferFamilyHead(
+      userId,
+      dto.memberId,
+      dto.previousHeadRelationship,
+    );
+  }
+
+  @Put('family/:memberId')
+  @ApiOperation({ summary: 'Edit a family member (Family Head only)' })
+  async updateFamilyMember(
+    @CurrentUser('id') userId: string,
+    @Param('memberId') memberId: string,
+    @Body() dto: UpdateFamilyMemberDto,
+  ) {
+    return this.usersService.updateFamilyMember(userId, memberId, dto);
+  }
+
   @Delete('family/:memberId')
   @ApiOperation({ summary: 'Remove a family member (Family Head only)' })
   async removeFamilyMember(@CurrentUser('id') userId: string, @Param('memberId') memberId: string) {
@@ -57,14 +80,27 @@ export class UsersController {
   @Roles('SUPER_ADMIN')
   @ApiOperation({ summary: 'List all registered users (Super Admin only)' })
   @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'role', required: false, enum: ['ALL', 'SUPER_ADMIN', 'ADMIN', 'MEMBER'] })
+  @ApiQuery({ name: 'associated', required: false, enum: ['ALL', 'ASSOCIATED', 'NOT_ASSOCIATED'] })
+  @ApiQuery({ name: 'masjidId', required: false })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
   async listUsers(
     @Query('search') search?: string,
+    @Query('role') role?: string,
+    @Query('associated') associated?: string,
+    @Query('masjidId') masjidId?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    return this.usersService.listAllUsers({ search, page: Number(page), limit: Number(limit) });
+    return this.usersService.listAllUsers({
+      search,
+      role,
+      associated,
+      masjidId,
+      page: Number(page),
+      limit: Number(limit),
+    });
   }
 
   @Patch(':id/status')

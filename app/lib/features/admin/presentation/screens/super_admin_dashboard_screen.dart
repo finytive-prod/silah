@@ -50,6 +50,9 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
   List<dynamic> _users = [];
   List<dynamic> _broadcasts = [];
   String _userSearchQuery = '';
+  String _userRoleFilter = 'ALL';
+  String _userAssociatedFilter = 'ALL';
+  String? _userMasjidFilter;
   String _masjidSearchQuery = '';
   String _masjidStatus = 'ALL';
   String _masjidApprovalStatus = 'ALL';
@@ -189,7 +192,13 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
         page: 1,
       );
       final usersRes =
-          await ApiService.instance.getUsers(search: _userSearchQuery, page: 1);
+          await ApiService.instance.getUsers(
+            search: _userSearchQuery,
+            role: _userRoleFilter,
+            associated: _userAssociatedFilter,
+            masjidId: _userMasjidFilter,
+            page: 1,
+          );
       final broadcasts = await ApiService.instance.getBroadcastAnnouncements();
       Map<String, dynamic>? supportRequests;
       try {
@@ -309,6 +318,9 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
     try {
       final result = await ApiService.instance.getUsers(
         search: _userSearchQuery,
+        role: _userRoleFilter,
+        associated: _userAssociatedFilter,
+        masjidId: _userMasjidFilter,
         page: page,
       );
       if (result == null) throw StateError('Users list request failed');
@@ -646,83 +658,163 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
                         () => _loadMasjidPage(reset: true));
                   },
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                const SizedBox(height: 10),
+                Row(
                   children: [
-                    DropdownButton<String>(
-                      value: _masjidStatus,
-                      underline: const SizedBox.shrink(),
-                      items: const [
-                        DropdownMenuItem(
-                            value: 'ALL', child: Text('All activity')),
-                        DropdownMenuItem(
-                            value: 'ACTIVE', child: Text('Active')),
-                        DropdownMenuItem(
-                            value: 'STOPPED', child: Text('Stopped')),
-                      ],
-                      onChanged: (value) {
-                        if (value == null) return;
-                        setState(() => _masjidStatus = value);
-                        _loadMasjidPage(reset: true);
-                      },
+                    Expanded(
+                      child: Container(
+                        height: 42,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.outline),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            isExpanded: true,
+                            value: _masjidStatus,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'ALL', child: Text('All activity')),
+                              DropdownMenuItem(
+                                  value: 'ACTIVE', child: Text('Active')),
+                              DropdownMenuItem(
+                                  value: 'STOPPED', child: Text('Stopped')),
+                            ],
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() => _masjidStatus = value);
+                              _loadMasjidPage(reset: true);
+                            },
+                          ),
+                        ),
+                      ),
                     ),
-                    DropdownButton<String>(
-                      value: _masjidApprovalStatus,
-                      underline: const SizedBox.shrink(),
-                      items: const [
-                        DropdownMenuItem(
-                            value: 'ALL', child: Text('Any approval')),
-                        DropdownMenuItem(
-                            value: 'APPROVED', child: Text('Approved')),
-                        DropdownMenuItem(
-                            value: 'PENDING', child: Text('Pending')),
-                        DropdownMenuItem(
-                            value: 'REJECTED', child: Text('Rejected')),
-                      ],
-                      onChanged: (value) {
-                        if (value == null) return;
-                        setState(() => _masjidApprovalStatus = value);
-                        _loadMasjidPage(reset: true);
-                      },
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        height: 42,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.outline),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            isExpanded: true,
+                            value: _masjidApprovalStatus,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'ALL', child: Text('Any approval')),
+                              DropdownMenuItem(
+                                  value: 'APPROVED', child: Text('Approved')),
+                              DropdownMenuItem(
+                                  value: 'PENDING', child: Text('Pending')),
+                              DropdownMenuItem(
+                                  value: 'REJECTED', child: Text('Rejected')),
+                            ],
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() => _masjidApprovalStatus = value);
+                              _loadMasjidPage(reset: true);
+                            },
+                          ),
+                        ),
+                      ),
                     ),
-                    DropdownButton<String>(
-                      value: _masjidSort,
-                      underline: const SizedBox.shrink(),
-                      items: const [
-                        DropdownMenuItem(
-                            value: 'CREATED_DESC', child: Text('Newest')),
-                        DropdownMenuItem(
-                            value: 'CREATED_ASC', child: Text('Oldest')),
-                        DropdownMenuItem(
-                            value: 'NAME_ASC', child: Text('Name A–Z')),
-                        DropdownMenuItem(
-                            value: 'NAME_DESC', child: Text('Name Z–A')),
-                      ],
-                      onChanged: (value) {
-                        if (value == null) return;
-                        setState(() => _masjidSort = value);
-                        _loadMasjidPage(reset: true);
-                      },
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        height: 42,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.outline),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            isExpanded: true,
+                            value: _masjidSort,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'CREATED_DESC', child: Text('Newest')),
+                              DropdownMenuItem(
+                                  value: 'CREATED_ASC', child: Text('Oldest')),
+                              DropdownMenuItem(
+                                  value: 'NAME_ASC', child: Text('Name A–Z')),
+                              DropdownMenuItem(
+                                  value: 'NAME_DESC', child: Text('Name Z–A')),
+                            ],
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() => _masjidSort = value);
+                              _loadMasjidPage(reset: true);
+                            },
+                          ),
+                        ),
+                      ),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _chooseMasjidCreatedRange,
-                      icon: const Icon(Icons.date_range, size: 17),
-                      label: Text(_masjidCreatedRange == null
-                          ? 'Date range'
-                          : '${_shortDate(_masjidCreatedRange!.start)} – ${_shortDate(_masjidCreatedRange!.end)}'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SizedBox(
+                        height: 42,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            side: const BorderSide(color: AppColors.outline),
+                          ),
+                          onPressed: _chooseMasjidCreatedRange,
+                          icon: const Icon(Icons.date_range, size: 17),
+                          label: Text(
+                            _masjidCreatedRange == null
+                                ? 'Date range'
+                                : '${_shortDate(_masjidCreatedRange!.start)} – ${_shortDate(_masjidCreatedRange!.end)}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ),
                     ),
-                    if (_masjidCreatedRange != null)
+                    if (_masjidCreatedRange != null) ...[
+                      const SizedBox(width: 4),
                       IconButton(
                         tooltip: 'Clear date range',
+                        constraints:
+                            const BoxConstraints.tightFor(width: 36, height: 36),
+                        padding: EdgeInsets.zero,
                         onPressed: () {
                           setState(() => _masjidCreatedRange = null);
                           _loadMasjidPage(reset: true);
                         },
-                        icon: const Icon(Icons.close),
+                        icon: const Icon(Icons.close, size: 18),
                       ),
+                    ],
                   ],
                 ),
               ],
@@ -768,107 +860,236 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
                               return Card(
                                 margin: const EdgeInsets.only(bottom: 12),
                                 shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12)),
+                                    borderRadius: BorderRadius.circular(14)),
                                 elevation: 1,
-                                child: ListTile(
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
                                   onTap: () => _showMasjidDetails(m),
-                                  leading: CircleAvatar(
-                                    backgroundColor: AppColors.primary
-                                        .withValues(alpha: 0.1),
-                                    child: const Icon(Icons.mosque,
-                                        color: AppColors.primary),
-                                  ),
-                                  title: Text(
-                                    m['name'] ?? 'Unnamed Masjid',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.bold),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (m['nameTa'] != null)
-                                        Text(m['nameTa'],
-                                            style: const TextStyle(
-                                                fontSize: 12,
-                                                color: Colors.grey)),
-                                      const SizedBox(height: 4),
-                                      Row(
-                                        children: [
-                                          const Icon(Icons.location_on,
-                                              size: 14, color: Colors.grey),
-                                          const SizedBox(width: 4),
-                                          Expanded(
-                                            child: Text(
-                                              '${m['city'] ?? ''}, ${m['address'] ?? ''}',
-                                              style:
-                                                  const TextStyle(fontSize: 12),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            CircleAvatar(
+                                              radius: 22,
+                                              backgroundColor: AppColors.primary
+                                                  .withValues(alpha: 0.1),
+                                              child: const Icon(Icons.mosque,
+                                                  color: AppColors.primary,
+                                                  size: 22),
                                             ),
-                                          ),
-                                        ],
-                                      ),
-                                      if (createdAt != null) ...[
-                                        const SizedBox(height: 3),
-                                        Text(
-                                            'Created ${_shortDate(createdAt.toLocal())}',
-                                            style: const TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.grey)),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    m['name'] ??
+                                                        'Unnamed Masjid',
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 15,
+                                                      color:
+                                                          AppColors.textPrimary,
+                                                    ),
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                  if (m['nameTa'] != null &&
+                                                      m['nameTa']
+                                                          .toString()
+                                                          .trim()
+                                                          .isNotEmpty) ...[
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      m['nameTa'].toString(),
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.grey,
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ],
+                                                  const SizedBox(height: 4),
+                                                  Row(
+                                                    children: [
+                                                      const Icon(
+                                                        Icons.location_on,
+                                                        size: 14,
+                                                        color: Colors.grey,
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Expanded(
+                                                        child: Text(
+                                                          [
+                                                            m['city']
+                                                                ?.toString()
+                                                                .trim(),
+                                                            m['address']
+                                                                ?.toString()
+                                                                .trim(),
+                                                          ]
+                                                              .where((s) =>
+                                                                  s != null &&
+                                                                  s.isNotEmpty)
+                                                              .join(', '),
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 12,
+                                                            color: AppColors
+                                                                .textSecondary,
+                                                          ),
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                IconButton(
+                                                  constraints:
+                                                      const BoxConstraints
+                                                          .tightFor(
+                                                          width: 34,
+                                                          height: 34),
+                                                  padding: EdgeInsets.zero,
+                                                  icon: const Icon(
+                                                    Icons.edit_outlined,
+                                                    color: AppColors.primary,
+                                                    size: 20,
+                                                  ),
+                                                  tooltip: 'Edit Masjid',
+                                                  onPressed: () =>
+                                                      _showEditMasjidDialog(m),
+                                                ),
+                                                IconButton(
+                                                  constraints:
+                                                      const BoxConstraints
+                                                          .tightFor(
+                                                          width: 34,
+                                                          height: 34),
+                                                  padding: EdgeInsets.zero,
+                                                  icon: const Icon(
+                                                    Icons.delete_outline,
+                                                    color: Colors.red,
+                                                    size: 20,
+                                                  ),
+                                                  tooltip: 'Delete Masjid',
+                                                  onPressed: () =>
+                                                      _confirmDeleteMasjid(m),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 10),
+                                        const Divider(height: 1),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: approvalView.color
+                                                    .withValues(alpha: 0.12),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    approvalView.icon,
+                                                    size: 13,
+                                                    color: approvalView.color,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    approvalView.label,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: approvalView.color,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: (active
+                                                        ? Colors.green
+                                                        : Colors.grey)
+                                                    .withValues(alpha: 0.12),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.circle,
+                                                    size: 8,
+                                                    color: active
+                                                        ? Colors.green
+                                                        : Colors.grey,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    active
+                                                        ? 'Active'
+                                                        : 'Stopped',
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: active
+                                                          ? Colors.green.shade800
+                                                          : Colors.grey.shade700,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const Spacer(),
+                                            if (createdAt != null)
+                                              Text(
+                                                'Created ${_shortDate(createdAt.toLocal())}',
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: Colors.grey,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
                                       ],
-                                    ],
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Tooltip(
-                                        message: approvalView.label,
-                                        child: IconButton(
-                                          constraints:
-                                              const BoxConstraints.tightFor(
-                                                  width: 38, height: 40),
-                                          padding: EdgeInsets.zero,
-                                          icon: Icon(approvalView.icon,
-                                              color: approvalView.color,
-                                              size: 22),
-                                          onPressed: () => ScaffoldMessenger.of(
-                                              context)
-                                            ..hideCurrentSnackBar()
-                                            ..showSnackBar(SnackBar(
-                                                content:
-                                                    Text(approvalView.label),
-                                                duration: const Duration(
-                                                    seconds: 2))),
-                                        ),
-                                      ),
-                                      Tooltip(
-                                        message: active ? 'Active' : 'Stopped',
-                                        child: Icon(
-                                          Icons.circle,
-                                          size: 12,
-                                          color: active
-                                              ? Colors.green
-                                              : Colors.grey,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.edit_outlined,
-                                            color: AppColors.primary, size: 20),
-                                        tooltip: 'Edit Masjid',
-                                        onPressed: () =>
-                                            _showEditMasjidDialog(m),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.delete_outline,
-                                            color: Colors.red, size: 20),
-                                        tooltip: 'Delete Masjid',
-                                        onPressed: () =>
-                                            _confirmDeleteMasjid(m),
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                 ),
                               );
@@ -1964,28 +2185,130 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
                     subtitle: Text(
                         '${b['body'] ?? ''}\n${b['publishedAt']?.toString().split('T')[0] ?? ''}'),
                     isThreeLine: true,
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline,
-                          color: Colors.red, size: 20),
-                      onPressed: () async {
-                        try {
-                          await ApiService.instance
-                              .deleteBroadcastAnnouncement(b['id']);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text('Broadcast deleted!')));
-                          _loadAllData();
-                        } catch (e) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                              content: Text(ApiService.getErrorMessage(e))));
-                        }
-                      },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.replay_rounded,
+                              color: AppColors.primary, size: 20),
+                          tooltip: 'Reshare broadcast',
+                          onPressed: () => _confirmReshareBroadcast(
+                            Map<String, dynamic>.from(b as Map),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline,
+                              color: Colors.red, size: 20),
+                          tooltip: 'Delete broadcast',
+                          onPressed: () async {
+                            try {
+                              await ApiService.instance
+                                  .deleteBroadcastAnnouncement(b['id']);
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content: Text('Broadcast deleted!')));
+                              _loadAllData();
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                      content: Text(
+                                          ApiService.getErrorMessage(e))));
+                            }
+                          },
+                        ),
+                      ],
                     ),
                   ),
                 )),
         ],
       ),
     );
+  }
+
+  Future<void> _confirmReshareBroadcast(Map<String, dynamic> broadcast) async {
+    final id = broadcast['id']?.toString();
+    if (id == null || id.isEmpty) return;
+    String targetAudience = 'All Users';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDState) => AlertDialog(
+          title: const Text('Reshare Broadcast?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Resend "${broadcast['title'] ?? 'this broadcast'}" as a push notification?',
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: targetAudience,
+                decoration: const InputDecoration(
+                  labelText: 'Target Audience',
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'All Users',
+                    child: Text('All Users'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'Masjid Admins',
+                    child: Text('Masjid Admins'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'Musallis',
+                    child: Text('Musallis'),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    setDState(() => targetAudience = val);
+                  }
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.replay_rounded, size: 18),
+              label: const Text('Reshare'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final result = await ApiService.instance.reshareBroadcastAnnouncement(
+        id,
+        targetAudience: targetAudience,
+      );
+      if (!mounted) return;
+      final sent = result['recipientCount'] ?? 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Broadcast reshared to $targetAudience! Push sent to $sent device${sent == 1 ? '' : 's'}.',
+          ),
+        ),
+      );
+      _loadAllData();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ApiService.getErrorMessage(e))),
+      );
+    }
   }
 
   void _showBroadcastDialog() {
@@ -2101,22 +2424,149 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'Search user by name or phone...',
-                prefixIcon: const Icon(Icons.search),
-                border:
-                    OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                filled: true,
-                fillColor: Colors.white,
-              ),
-              onChanged: (val) {
-                _userSearchQuery = val;
-                _searchDebounce?.cancel();
-                _searchDebounce = Timer(const Duration(milliseconds: 350),
-                    () => _loadUsersPage(reset: true));
-              },
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Search user by name or phone...',
+                    prefixIcon: const Icon(Icons.search),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    filled: true,
+                    fillColor: Colors.white,
+                  ),
+                  onChanged: (val) {
+                    _userSearchQuery = val;
+                    _searchDebounce?.cancel();
+                    _searchDebounce = Timer(const Duration(milliseconds: 350),
+                        () => _loadUsersPage(reset: true));
+                  },
+                ),
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final option in const [
+                        ('ALL', 'All Roles'),
+                        ('SUPER_ADMIN', 'Super Admin'),
+                        ('ADMIN', 'Admin'),
+                        ('MEMBER', 'Member'),
+                      ]) ...[
+                        ChoiceChip(
+                          label: Text(option.$2),
+                          selected: _userRoleFilter == option.$1,
+                          onSelected: (selected) {
+                            if (!selected || _userRoleFilter == option.$1) {
+                              return;
+                            }
+                            setState(() => _userRoleFilter = option.$1);
+                            _loadUsersPage(reset: true);
+                          },
+                          selectedColor: AppColors.primaryContainer,
+                          labelStyle: TextStyle(
+                            fontSize: 12,
+                            fontWeight: _userRoleFilter == option.$1
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                            color: _userRoleFilter == option.$1
+                                ? AppColors.primary
+                                : AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.outline),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            isExpanded: true,
+                            value: _userAssociatedFilter,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'ALL', child: Text('All Users')),
+                              DropdownMenuItem(
+                                  value: 'ASSOCIATED',
+                                  child: Text('Associated Only')),
+                              DropdownMenuItem(
+                                  value: 'NOT_ASSOCIATED',
+                                  child: Text('Not Associated')),
+                            ],
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() => _userAssociatedFilter = value);
+                              _loadUsersPage(reset: true);
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppColors.outline),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String?>(
+                            isExpanded: true,
+                            value: _userMasjidFilter,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text('All Masjids',
+                                    overflow: TextOverflow.ellipsis),
+                              ),
+                              ..._allMasjids
+                                  .whereType<Map>()
+                                  .map((m) => DropdownMenuItem<String?>(
+                                        value: m['id']?.toString(),
+                                        child: Text(
+                                          m['name']?.toString() ?? 'Masjid',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      )),
+                            ],
+                            onChanged: (value) {
+                              setState(() => _userMasjidFilter = value);
+                              _loadUsersPage(reset: true);
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
           Expanded(
@@ -2151,6 +2601,10 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
                               final u = _users[i];
                               final userName =
                                   u['name']?.toString().trim() ?? '';
+                              final avatarUrl =
+                                  u['avatarUrl']?.toString().trim();
+                              final hasAvatar =
+                                  avatarUrl != null && avatarUrl.isNotEmpty;
                               return Card(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 shape: RoundedRectangleBorder(
@@ -2159,13 +2613,20 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
                                   leading: CircleAvatar(
                                     backgroundColor: AppColors.primary
                                         .withValues(alpha: 0.1),
-                                    child: Text(
-                                      (userName.isEmpty ? 'U' : userName[0])
-                                          .toUpperCase(),
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.primary),
-                                    ),
+                                    backgroundImage: hasAvatar
+                                        ? NetworkImage(avatarUrl)
+                                        : null,
+                                    child: hasAvatar
+                                        ? null
+                                        : Text(
+                                            (userName.isEmpty
+                                                    ? 'U'
+                                                    : userName[0])
+                                                .toUpperCase(),
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                color: AppColors.primary),
+                                          ),
                                   ),
                                   title: Wrap(
                                     spacing: 6,
@@ -2192,12 +2653,88 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
                                                   fontSize: 10,
                                                   fontWeight: FontWeight.bold)),
                                         ),
+                                      if (u['isMasjidAdmin'] == true ||
+                                          (u['masjidAdmins'] is List &&
+                                              (u['masjidAdmins'] as List)
+                                                  .isNotEmpty))
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                              color: AppColors.primaryContainer,
+                                              borderRadius:
+                                                  BorderRadius.circular(6)),
+                                          child: const Text('ADMIN',
+                                              style: TextStyle(
+                                                  color: AppColors.primary,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold)),
+                                        ),
                                     ],
                                   ),
                                   onTap: () => _showUserDetails(
                                       u as Map<String, dynamic>),
-                                  subtitle: Text(
-                                      '${u['phone'] ?? ''} ${u['address'] != null ? '• ${u['address']}' : ''} · ${u['isActive'] == true ? 'Active' : 'Disabled'}'),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${u['phone'] ?? ''} ${u['address'] != null ? '• ${u['address']}' : ''} · ${u['isActive'] == true ? 'Active' : 'Disabled'}',
+                                      ),
+                                      if (u['associatedMasjids'] is List &&
+                                          (u['associatedMasjids'] as List)
+                                              .isNotEmpty) ...[
+                                        const SizedBox(height: 6),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          children: (u['associatedMasjids']
+                                                  as List)
+                                              .whereType<Map>()
+                                              .map(
+                                                (m) => Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors
+                                                        .primaryContainer,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            10),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      const Icon(
+                                                        Icons.mosque,
+                                                        size: 11,
+                                                        color:
+                                                            AppColors.primary,
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Text(
+                                                        m['name']?.toString() ??
+                                                            'Masjid',
+                                                        style: const TextStyle(
+                                                          fontSize: 10,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                          color:
+                                                              AppColors.primary,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              )
+                                              .toList(),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -2418,11 +2955,25 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen>
               padding: const EdgeInsets.all(20),
               child: Column(
                 children: [
-                  const CircleAvatar(
-                    radius: 36,
-                    backgroundColor: Colors.white,
-                    child: Icon(Icons.security,
-                        size: 40, color: AppColors.primary),
+                  Builder(
+                    builder: (_) {
+                      final avatarUrl = ApiService
+                          .instance.currentUser?['avatarUrl']
+                          ?.toString()
+                          .trim();
+                      final hasAvatar =
+                          avatarUrl != null && avatarUrl.isNotEmpty;
+                      return CircleAvatar(
+                        radius: 36,
+                        backgroundColor: Colors.white,
+                        backgroundImage:
+                            hasAvatar ? NetworkImage(avatarUrl) : null,
+                        child: hasAvatar
+                            ? null
+                            : const Icon(Icons.security,
+                                size: 40, color: AppColors.primary),
+                      );
+                    },
                   ),
                   const SizedBox(height: 12),
                   const AppLanguageText('Super Administrator',

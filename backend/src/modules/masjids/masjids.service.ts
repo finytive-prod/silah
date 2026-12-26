@@ -193,10 +193,10 @@ export class MasjidsService {
         take: limit,
         orderBy,
         include: {
-          creator: { select: { id: true, name: true, phone: true } },
+          creator: { select: { id: true, name: true, phone: true, avatarUrl: true } },
           admins: {
             include: {
-              user: { select: { id: true, name: true, phone: true } },
+              user: { select: { id: true, name: true, phone: true, avatarUrl: true } },
               role: { select: { name: true } },
             },
           },
@@ -222,7 +222,7 @@ export class MasjidsService {
       include: {
         admins: {
           include: {
-            user: { select: { id: true, name: true, phone: true } },
+            user: { select: { id: true, name: true, phone: true, avatarUrl: true } },
             role: true,
           },
         },
@@ -240,7 +240,7 @@ export class MasjidsService {
         include: {
           admins: {
             include: {
-              user: { select: { id: true, name: true, phone: true } },
+              user: { select: { id: true, name: true, phone: true, avatarUrl: true } },
               role: true,
             },
           },
@@ -612,7 +612,12 @@ export class MasjidsService {
     };
   }
 
-  async joinMasjid(userId: string, masjidId: string, isPrimary = false) {
+  async joinMasjid(
+    userId: string,
+    masjidId: string,
+    isPrimary = false,
+    isAssociated?: boolean,
+  ) {
     const masjid = await this.prisma.masjid.findUnique({
       where: { id: masjidId },
       select: { id: true, isActive: true, approvalStatus: true },
@@ -629,6 +634,14 @@ export class MasjidsService {
       });
     }
 
+    const consentUpdate =
+      typeof isAssociated === 'boolean'
+        ? {
+            isAssociated,
+            associationConsentAt: isAssociated ? new Date() : null,
+          }
+        : {};
+
     return this.prisma.membership.upsert({
       where: {
         idx_memberships_unique: {
@@ -638,11 +651,13 @@ export class MasjidsService {
       },
       update: {
         ...(isPrimary ? { isPrimary: true } : {}),
+        ...consentUpdate,
       },
       create: {
         userId,
         masjidId,
         isPrimary,
+        ...consentUpdate,
       },
       include: {
         masjid: true,
@@ -696,7 +711,10 @@ export class MasjidsService {
       if (m.masjid && m.masjid.isActive) {
         masjidMap.set(m.masjid.id, {
           ...m.masjid,
+          isMember: true,
           isPrimary: m.isPrimary,
+          isAssociated: m.isAssociated,
+          associationConsentAt: m.associationConsentAt,
           joinedAt: m.joinedAt,
           role: 'MEMBER',
         });
@@ -708,7 +726,11 @@ export class MasjidsService {
         const existing = masjidMap.get(a.masjid.id);
         masjidMap.set(a.masjid.id, {
           ...a.masjid,
+          isMember: existing?.isMember ?? false,
           isPrimary: existing?.isPrimary ?? false,
+          isAssociated: existing?.isAssociated ?? false,
+          associationConsentAt: existing?.associationConsentAt ?? null,
+          joinedAt: existing?.joinedAt ?? null,
           role: a.role?.name || 'ADMIN',
         });
       }
@@ -832,7 +854,7 @@ export class MasjidsService {
         where: { masjidId },
         include: {
           user: {
-            select: { id: true, name: true, phone: true, address: true, createdAt: true },
+            select: { id: true, name: true, phone: true, address: true, avatarUrl: true, createdAt: true },
           },
         },
         orderBy: { joinedAt: 'desc' },
@@ -840,7 +862,7 @@ export class MasjidsService {
       this.prisma.masjidAdmin.findMany({
         where: { masjidId },
         include: {
-          user: { select: { id: true, name: true, phone: true } },
+          user: { select: { id: true, name: true, phone: true, avatarUrl: true } },
           role: true,
         },
       }),
@@ -853,7 +875,10 @@ export class MasjidsService {
         name: m.user.name,
         phone: m.user.phone,
         address: m.user.address,
+        avatarUrl: m.user.avatarUrl,
         isPrimary: m.isPrimary,
+        isAssociated: m.isAssociated,
+        associationConsentAt: m.associationConsentAt,
         joinedAt: m.joinedAt,
       })),
       admins: admins.map((a) => ({
@@ -861,9 +886,38 @@ export class MasjidsService {
         userId: a.userId,
         name: a.user.name,
         phone: a.user.phone,
+        avatarUrl: a.user.avatarUrl,
         role: a.role.name,
       })),
     };
+  }
+
+  async setAssociationConsent(userId: string, masjidId: string, consented: boolean) {
+    const existing = await this.prisma.membership.findUnique({
+      where: {
+        idx_memberships_unique: {
+          userId,
+          masjidId,
+        },
+      },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('You are not a member of this masjid.');
+    }
+    return this.prisma.membership.update({
+      where: { id: existing.id },
+      data: {
+        isAssociated: consented,
+        associationConsentAt: consented ? new Date() : null,
+      },
+      select: {
+        id: true,
+        masjidId: true,
+        isAssociated: true,
+        associationConsentAt: true,
+      },
+    });
   }
 
   async addMember(masjidId: string, phone: string, name?: string) {
@@ -892,7 +946,7 @@ export class MasjidsService {
         isPrimary: true,
       },
       include: {
-        user: { select: { id: true, name: true, phone: true } },
+        user: { select: { id: true, name: true, phone: true, avatarUrl: true } },
       },
     });
   }
@@ -935,7 +989,7 @@ export class MasjidsService {
         roleId: role.id,
       },
       include: {
-        user: { select: { id: true, name: true, phone: true } },
+        user: { select: { id: true, name: true, phone: true, avatarUrl: true } },
         role: true,
       },
     });

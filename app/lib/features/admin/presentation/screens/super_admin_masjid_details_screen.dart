@@ -174,10 +174,20 @@ class SuperAdminMasjidDetailsScreen extends StatelessWidget {
                         : Column(
                             children: admins.map((item) {
                               final admin = item as Map<String, dynamic>;
+                              final avatarUrl =
+                                  admin['avatarUrl']?.toString().trim();
+                              final hasAvatar =
+                                  avatarUrl != null && avatarUrl.isNotEmpty;
                               return ListTile(
                                 contentPadding: EdgeInsets.zero,
-                                leading: const CircleAvatar(
-                                    child: Icon(Icons.person)),
+                                leading: CircleAvatar(
+                                  backgroundImage: hasAvatar
+                                      ? NetworkImage(avatarUrl)
+                                      : null,
+                                  child: hasAvatar
+                                      ? null
+                                      : const Icon(Icons.person),
+                                ),
                                 title: Text(admin['name']?.toString() ??
                                     'Unnamed admin'),
                                 subtitle: Text(
@@ -195,10 +205,20 @@ class SuperAdminMasjidDetailsScreen extends StatelessWidget {
                             children: members.map((item) {
                               final member = item as Map<String, dynamic>;
                               final address = member['address']?.toString();
+                              final avatarUrl =
+                                  member['avatarUrl']?.toString().trim();
+                              final hasAvatar =
+                                  avatarUrl != null && avatarUrl.isNotEmpty;
                               return ListTile(
                                 contentPadding: EdgeInsets.zero,
-                                leading: const CircleAvatar(
-                                    child: Icon(Icons.person_outline)),
+                                leading: CircleAvatar(
+                                  backgroundImage: hasAvatar
+                                      ? NetworkImage(avatarUrl)
+                                      : null,
+                                  child: hasAvatar
+                                      ? null
+                                      : const Icon(Icons.person_outline),
+                                ),
                                 title: Text(member['name']
                                             ?.toString()
                                             .trim()

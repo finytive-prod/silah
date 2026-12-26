@@ -51,6 +51,7 @@ class MainActivity : FlutterActivity() {
     private var initialNotificationPayload: String? = null
     private var appUpdateManager: AppUpdateManager? = null
     private var isUpdateFlowActive: Boolean = false
+    private var upiPaymentHandler: UpiPaymentHandler? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -180,6 +181,10 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        val upiHandler = UpiPaymentHandler(this)
+        upiPaymentHandler = upiHandler
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UpiPaymentHandler.CHANNEL_NAME)
+            .setMethodCallHandler(upiHandler)
     }
 
     private fun checkForImmediateUpdate(result: MethodChannel.Result) {
@@ -266,6 +271,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         unregisterSmsReceiver()
         compassStreamHandler?.stop()
+        upiPaymentHandler?.dispose()
         super.onDestroy()
     }
 
@@ -502,6 +508,9 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (upiPaymentHandler?.handleActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         if (requestCode == IMMEDIATE_UPDATE_REQUEST_CODE) {
             isUpdateFlowActive = false
             return

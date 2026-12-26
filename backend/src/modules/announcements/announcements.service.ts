@@ -227,6 +227,269 @@ export class AnnouncementsService {
     });
   }
 
+  private async getVisibleAnnouncementIds(
+    userId: string,
+    status: 'ALL' | 'READ' | 'UNREAD' = 'ALL',
+  ): Promise<string[]> {
+    const memberships = await this.prisma.membership.findMany({
+      where: { userId },
+      select: { masjidId: true },
+    });
+    const masjidIds = memberships.map((membership) => membership.masjidId);
+    const where: any = {
+      publishedAt: { lte: new Date() },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      AND: [
+        {
+          OR:
+            masjidIds.length > 0
+              ? [{ masjidId: null }, { masjidId: { in: masjidIds } }]
+              : [{ masjidId: null }],
+        },
+        { NOT: { userStates: { some: { userId, hiddenAt: { not: null } } } } },
+      ],
+    };
+    if (status === 'READ') {
+      where.AND.push({
+        userStates: { some: { userId, readAt: { not: null }, hiddenAt: null } },
+      });
+    } else if (status === 'UNREAD') {
+      where.AND.push({
+        userStates: { none: { userId, readAt: { not: null }, hiddenAt: null } },
+      });
+    }
+    const rows = await this.prisma.announcement.findMany({
+      where,
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  async markAllRead(userId: string) {
+    const ids = await this.getVisibleAnnouncementIds(userId, 'UNREAD');
+    if (ids.length === 0) return { count: 0 };
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.announcementUserState.updateMany({
+        where: {
+          userId,
+          announcementId: { in: ids },
+          hiddenAt: null,
+          readAt: null,
+        },
+        data: { readAt: now },
+      }),
+      this.prisma.announcementUserState.createMany({
+        data: ids.map((announcementId) => ({
+          userId,
+          announcementId,
+          readAt: now,
+        })),
+        skipDuplicates: true,
+      }),
+    ]);
+    return { count: ids.length };
+  }
+
+  async hideAllForUser(userId: string, rawStatus?: string) {
+    const normalized = (rawStatus || 'ALL').toUpperCase();
+    if (!['ALL', 'READ', 'UNREAD'].includes(normalized)) {
+      throw new BadRequestException('Status must be ALL, READ, or UNREAD');
+    }
+    const ids = await this.getVisibleAnnouncementIds(
+      userId,
+      normalized as 'ALL' | 'READ' | 'UNREAD',
+    );
+    if (ids.length === 0) return { count: 0 };
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.announcementUserState.updateMany({
+        where: {
+          userId,
+          announcementId: { in: ids },
+          hiddenAt: null,
+        },
+        data: { hiddenAt: now },
+      }),
+      this.prisma.announcementUserState.createMany({
+        data: ids.map((announcementId) => ({
+          userId,
+          announcementId,
+          hiddenAt: now,
+        })),
+        skipDuplicates: true,
+      }),
+    ]);
+    return { count: ids.length };
+  }
+
+  private async sendBroadcastPush(
+    announcement: { id: string; title: string; body: string; audioUrl?: string | null },
+    targetAudience?: string,
+  ): Promise<{ recipientCount: number; successCount: number }> {
+    const audience = (targetAudience || 'ALL').toUpperCase();
+    let targetUserIds: string[] | undefined;
+
+    if (audience.includes('ADMIN')) {
+      const admins = await this.prisma.masjidAdmin.findMany({
+        select: { userId: true },
+        distinct: ['userId'],
+      });
+      targetUserIds = admins.map((a) => a.userId);
+    } else if (audience.includes('MUSALLI')) {
+      const admins = await this.prisma.masjidAdmin.findMany({
+        select: { userId: true },
+        distinct: ['userId'],
+      });
+      const adminIds = new Set(admins.map((a) => a.userId));
+      const allUsers = await this.prisma.user.findMany({
+        select: { id: true },
+      });
+      targetUserIds = allUsers.filter((u) => !adminIds.has(u.id)).map((u) => u.id);
+    }
+
+    const deviceWhere: any = { isActive: true };
+    if (targetUserIds) {
+      deviceWhere.userId = { in: targetUserIds };
+    }
+
+    const devices = await this.prisma.device.findMany({
+      where: deviceWhere,
+      select: { fcmToken: true },
+    });
+
+    const tokens = devices.map((d) => d.fcmToken);
+    if (tokens.length === 0) {
+      return { recipientCount: 0, successCount: 0 };
+    }
+
+    const delivery = await this.firebaseService.sendPushNotification(
+      tokens,
+      announcement.title,
+      announcement.body,
+      {
+        type: 'BROADCAST',
+        id: announcement.id,
+        audience: targetAudience || 'ALL',
+        ...(announcement.audioUrl ? { audioUrl: announcement.audioUrl } : {}),
+      },
+    );
+    await this.deactivateInvalidDeviceTokens(delivery.invalidTokens);
+    return { recipientCount: tokens.length, successCount: delivery.successCount };
+  }
+
+  private async sendMasjidNoticePush(
+    announcement: { id: string; title: string; body: string; audioUrl?: string | null },
+    masjidId: string,
+  ): Promise<{ recipientCount: number; successCount: number }> {
+    const members = await this.prisma.membership.findMany({
+      where: { masjidId },
+      select: { userId: true },
+    });
+    const userIds = [...new Set(members.map((m) => m.userId))];
+    if (userIds.length === 0) {
+      this.logger.warn(
+        `Masjid notice ${announcement.id}: no member accounts are connected to masjid ${masjidId}`,
+      );
+      return { recipientCount: 0, successCount: 0 };
+    }
+    const devices = await this.prisma.device.findMany({
+      where: {
+        userId: { in: userIds },
+        isActive: true,
+      },
+      select: { fcmToken: true },
+    });
+    const tokens = devices.map((d) => d.fcmToken);
+    if (tokens.length === 0) {
+      this.logger.warn(
+        `Masjid notice ${announcement.id}: no active registered device tokens for ${userIds.length} member accounts`,
+      );
+      return { recipientCount: 0, successCount: 0 };
+    }
+    const delivery = await this.firebaseService.sendPushNotification(
+      tokens,
+      announcement.title,
+      announcement.body,
+      {
+        type: 'MASJID_NOTICE',
+        masjidId,
+        id: announcement.id,
+        ...(announcement.audioUrl ? { audioUrl: announcement.audioUrl } : {}),
+      },
+    );
+    await this.deactivateInvalidDeviceTokens(delivery.invalidTokens);
+    this.logger.log(
+      `Masjid notice ${announcement.id}: ${delivery.successCount}/${tokens.length} device deliveries succeeded (${userIds.length} member accounts targeted)`,
+    );
+    return { recipientCount: tokens.length, successCount: delivery.successCount };
+  }
+
+  async reshareMasjidAnnouncement(masjidId: string, announcementId: string) {
+    const existing = await this.prisma.announcement.findFirst({
+      where: { id: announcementId, masjidId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Notice not found for this masjid');
+    }
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.announcement.update({
+        where: { id: announcementId },
+        data: { publishedAt: new Date() },
+      }),
+      this.prisma.announcementUserState.updateMany({
+        where: { announcementId },
+        data: { readAt: null, hiddenAt: null },
+      }),
+    ]);
+
+    let recipientCount = 0;
+    let successCount = 0;
+    try {
+      const delivery = await this.sendMasjidNoticePush(updated, masjidId);
+      recipientCount = delivery.recipientCount;
+      successCount = delivery.successCount;
+    } catch (err) {
+      this.logger.error(`Failed to reshare masjid notice FCM notification: ${err}`);
+    }
+    return { ...updated, recipientCount, successCount };
+  }
+
+  async reshareBroadcast(announcementId: string, targetAudience?: string) {
+    const existing = await this.prisma.announcement.findFirst({
+      where: { id: announcementId, masjidId: null },
+    });
+    if (!existing) {
+      throw new NotFoundException('Broadcast not found');
+    }
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.announcement.update({
+        where: { id: announcementId },
+        data: { publishedAt: new Date() },
+      }),
+      this.prisma.announcementUserState.updateMany({
+        where: { announcementId },
+        data: { readAt: null, hiddenAt: null },
+      }),
+    ]);
+
+    let recipientCount = 0;
+    let successCount = 0;
+    try {
+      const delivery = await this.sendBroadcastPush(updated, targetAudience);
+      recipientCount = delivery.recipientCount;
+      successCount = delivery.successCount;
+    } catch (err) {
+      this.logger.error(`Failed to reshare broadcast FCM notification: ${err}`);
+    }
+    return {
+      ...updated,
+      recipientCount,
+      successCount,
+      targetAudience: targetAudience || 'All Users',
+    };
+  }
+
   async update(masjidId: string, announcementId: string, dto: UpdateAnnouncementDto) {
     const existing = await this.prisma.announcement.findFirst({
       where: { id: announcementId, masjidId },
@@ -290,54 +553,8 @@ export class AnnouncementsService {
 
     if (dto.notifyPush ?? true) {
       try {
-        const audience = (dto.targetAudience || 'ALL').toUpperCase();
-        let targetUserIds: string[] | undefined;
-
-        if (audience.includes('ADMIN')) {
-          const admins = await this.prisma.masjidAdmin.findMany({
-            select: { userId: true },
-            distinct: ['userId'],
-          });
-          targetUserIds = admins.map((a) => a.userId);
-        } else if (audience.includes('MUSALLI')) {
-          const admins = await this.prisma.masjidAdmin.findMany({
-            select: { userId: true },
-            distinct: ['userId'],
-          });
-          const adminIds = new Set(admins.map((a) => a.userId));
-          const allUsers = await this.prisma.user.findMany({
-            select: { id: true },
-          });
-          targetUserIds = allUsers.filter((u) => !adminIds.has(u.id)).map((u) => u.id);
-        }
-
-        const deviceWhere: any = { isActive: true };
-        if (targetUserIds) {
-          deviceWhere.userId = { in: targetUserIds };
-        }
-
-        const devices = await this.prisma.device.findMany({
-          where: deviceWhere,
-          select: { fcmToken: true },
-        });
-
-        const tokens = devices.map((d) => d.fcmToken);
-        recipientCount = tokens.length;
-
-        if (tokens.length > 0) {
-          const delivery = await this.firebaseService.sendPushNotification(
-            tokens,
-            dto.title,
-            dto.body,
-            {
-              type: 'BROADCAST',
-              id: announcement.id,
-              audience: dto.targetAudience || 'ALL',
-              ...(dto.audioUrl ? { audioUrl: dto.audioUrl } : {}),
-            },
-          );
-          await this.deactivateInvalidDeviceTokens(delivery.invalidTokens);
-        }
+        const delivery = await this.sendBroadcastPush(announcement, dto.targetAudience);
+        recipientCount = delivery.recipientCount;
       } catch (err) {
         this.logger.error(`Failed to dispatch broadcast FCM notification: ${err}`);
       }
@@ -362,49 +579,7 @@ export class AnnouncementsService {
 
     if (dto.notifyPush ?? true) {
       try {
-        // Find followers/members of this masjid
-        const members = await this.prisma.membership.findMany({
-          where: { masjidId },
-          select: { userId: true },
-        });
-
-        const userIds = [...new Set(members.map((m) => m.userId))];
-        if (userIds.length > 0) {
-          const devices = await this.prisma.device.findMany({
-            where: {
-              userId: { in: userIds },
-              isActive: true,
-            },
-            select: { fcmToken: true },
-          });
-
-          const tokens = devices.map((d) => d.fcmToken);
-          if (tokens.length > 0) {
-            const delivery = await this.firebaseService.sendPushNotification(
-              tokens,
-              dto.title,
-              dto.body,
-              {
-                type: 'MASJID_NOTICE',
-                masjidId,
-                id: announcement.id,
-                ...(dto.audioUrl ? { audioUrl: dto.audioUrl } : {}),
-              },
-            );
-            await this.deactivateInvalidDeviceTokens(delivery.invalidTokens);
-            this.logger.log(
-              `Masjid notice ${announcement.id}: ${delivery.successCount}/${tokens.length} device deliveries succeeded (${userIds.length} member accounts targeted)`,
-            );
-          } else {
-            this.logger.warn(
-              `Masjid notice ${announcement.id}: no active registered device tokens for ${userIds.length} member accounts`,
-            );
-          }
-        } else {
-          this.logger.warn(
-            `Masjid notice ${announcement.id}: no member accounts are connected to masjid ${masjidId}`,
-          );
-        }
+        await this.sendMasjidNoticePush(announcement, masjidId);
       } catch (err) {
         this.logger.error(`Failed to dispatch masjid notice FCM: ${err}`);
       }
