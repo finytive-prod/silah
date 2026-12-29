@@ -2,6 +2,7 @@ import { Injectable, BadRequestException, ForbiddenException, NotFoundException,
 import { ConfigService } from '@nestjs/config';
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import { createHmac, timingSafeEqual } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
@@ -98,10 +99,41 @@ export class UploadsService {
     }
   }
 
+  private getProofSigningSecret(): string {
+    return (
+      this.config.get<string>('UPLOADS_SIGNING_SECRET') ||
+      process.env.UPLOADS_SIGNING_SECRET ||
+      this.config.get<string>('JWT_SECRET') ||
+      process.env.JWT_SECRET ||
+      'silah-sandha-proof-signing-key'
+    );
+  }
+
+  private resolvePublicBaseUrl(baseUrl?: string): string {
+    const configuredBase =
+      this.config.get<string>('PUBLIC_BASE_URL') || process.env.PUBLIC_BASE_URL;
+    return (configuredBase || baseUrl || '').replace(/\/+$/, '');
+  }
+
+  private getApiPrefix(): string {
+    return (
+      this.config.get<string>('API_PREFIX') ||
+      process.env.API_PREFIX ||
+      'v1'
+    ).replace(/^\/+|\/+$/g, '');
+  }
+
+  private signSandhaProof(proofPath: string, expires: number): string {
+    return createHmac('sha256', this.getProofSigningSecret())
+      .update(`${proofPath}:${expires}`)
+      .digest('hex');
+  }
+
   async uploadSandhaProof(
     file: FileUploadPayload,
     masjidId: string,
     userId: string,
+    baseUrl?: string,
   ): Promise<{ path: string; signedUrl: string; size: number; mimeType: string }> {
     const enrollment = await this.prisma.sandhaPlanMember.findFirst({
       where: { userId, plan: { masjidId, isActive: true } },
@@ -116,73 +148,97 @@ export class UploadsService {
     if (file.size > 8 * 1024 * 1024) {
       throw new BadRequestException('Payment screenshot must be 8 MB or smaller.');
     }
-    const supabaseUrl = this.config.get<string>('SUPABASE_URL') || process.env.SUPABASE_URL;
-    const supabaseKey = this.config.get<string>('SUPABASE_SECRET_KEY') || process.env.SUPABASE_SECRET_KEY;
-    if (!supabaseUrl || !supabaseKey) {
-      throw new BadRequestException('Private storage configuration is missing on the server.');
+
+    const safeMasjidId = this.sanitizeSegment(masjidId, 'masjidId');
+    const safeUserId = this.sanitizeSegment(userId, 'userId');
+    const extension =
+      file.mimetype === 'image/png'
+        ? 'png'
+        : file.mimetype === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    const relativePath = `sandha-proofs/${safeMasjidId}/${safeUserId}/${uuidv4()}.${extension}`;
+    const uploadsRoot = this.getUploadsRoot();
+    const fullPath = path.resolve(uploadsRoot, relativePath);
+
+    if (!fullPath.startsWith(`${uploadsRoot}${path.sep}`)) {
+      throw new BadRequestException('Invalid payment proof path.');
     }
 
-    const extension = file.mimetype === 'image/png' ? 'png' : file.mimetype === 'image/webp' ? 'webp' : 'jpg';
-    const path = `sandha-proofs/${masjidId}/${userId}/${uuidv4()}.${extension}`;
-    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
-    const bucket = 'silah-private';
-    const uploadResponse = await fetch(
-      `${supabaseUrl}/storage/v1/object/${bucket}/${encodedPath}`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${supabaseKey}`,
-          apikey: supabaseKey,
-          'Content-Type': file.mimetype,
-          'x-upsert': 'false',
-        },
-        body: file.buffer as any,
-      },
-    );
-    if (!uploadResponse.ok) {
-      const message = await uploadResponse.text();
-      this.logger.error(`Private Sandha proof upload failed (${uploadResponse.status}).`);
-      throw new BadRequestException(`Payment screenshot upload failed: ${message}`);
+    try {
+      await fs.mkdir(path.dirname(fullPath), { recursive: true });
+      await fs.writeFile(fullPath, file.buffer);
+      this.logger.log(`Saved Sandha proof locally at ${fullPath}`);
+    } catch (err: any) {
+      this.logger.error(`Error saving Sandha proof locally: ${err.message}`);
+      throw new BadRequestException(err.message || 'Payment screenshot upload failed.');
     }
 
     return {
-      path,
-      signedUrl: await this.createSandhaProofSignedUrl(path),
+      path: relativePath,
+      signedUrl: await this.createSandhaProofSignedUrl(relativePath, baseUrl),
       size: file.size,
       mimeType: file.mimetype,
     };
   }
 
-  async createSandhaProofSignedUrl(path: string): Promise<string> {
-    if (!path.startsWith('sandha-proofs/')) {
+  async createSandhaProofSignedUrl(
+    proofPath: string,
+    baseUrl?: string,
+  ): Promise<string> {
+    if (!proofPath.startsWith('sandha-proofs/')) {
       throw new BadRequestException('Invalid payment proof path.');
     }
-    const supabaseUrl = this.config.get<string>('SUPABASE_URL') || process.env.SUPABASE_URL;
-    const supabaseKey = this.config.get<string>('SUPABASE_SECRET_KEY') || process.env.SUPABASE_SECRET_KEY;
-    if (!supabaseUrl || !supabaseKey) {
-      throw new BadRequestException('Private storage configuration is missing on the server.');
+    const expires = Math.floor(Date.now() / 1000) + 3600;
+    const sig = this.signSandhaProof(proofPath, expires);
+    const apiPrefix = this.getApiPrefix();
+    const resolvedBase = this.resolvePublicBaseUrl(baseUrl);
+    const query = `path=${encodeURIComponent(proofPath)}&expires=${expires}&sig=${sig}`;
+    const relativeUrl = `/${apiPrefix}/uploads/sandha-proof?${query}`;
+    return resolvedBase ? `${resolvedBase}${relativeUrl}` : relativeUrl;
+  }
+
+  async getVerifiedSandhaProofFilePath(
+    proofPath: string,
+    expiresRaw: string,
+    sig: string,
+  ): Promise<string> {
+    if (!proofPath || !expiresRaw || !sig) {
+      throw new BadRequestException('Missing payment proof signature parameters.');
     }
-    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
-    const response = await fetch(
-      `${supabaseUrl}/storage/v1/object/sign/silah-private/${encodedPath}`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${supabaseKey}`,
-          apikey: supabaseKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ expiresIn: 3600 }),
-      },
-    );
-    if (!response.ok) {
-      const message = await response.text();
-      this.logger.error(`Private Sandha proof signing failed (${response.status}).`);
-      throw new BadRequestException('Payment proof is stored but could not be opened right now.');
+    if (
+      !proofPath.startsWith('sandha-proofs/') ||
+      !/^sandha-proofs\/[a-zA-Z0-9-]+\/[a-zA-Z0-9-]+\/[a-zA-Z0-9-]+\.(jpg|png|webp)$/i.test(
+        proofPath,
+      )
+    ) {
+      throw new BadRequestException('Invalid payment proof path.');
     }
-    const result = await response.json() as { signedURL?: string; signedUrl?: string };
-    const signedPath = result.signedURL ?? result.signedUrl;
-    if (!signedPath) throw new BadRequestException('Storage did not return a signed proof link.');
-    return signedPath.startsWith('http') ? signedPath : `${supabaseUrl}/storage/v1${signedPath}`;
+    const expires = Number(expiresRaw);
+    if (!Number.isFinite(expires) || expires < Math.floor(Date.now() / 1000)) {
+      throw new ForbiddenException('Payment proof link has expired.');
+    }
+
+    const expectedSig = this.signSandhaProof(proofPath, expires);
+    const providedBuf = Buffer.from(sig, 'hex');
+    const expectedBuf = Buffer.from(expectedSig, 'hex');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      throw new ForbiddenException('Invalid payment proof link signature.');
+    }
+
+    const uploadsRoot = this.getUploadsRoot();
+    const fullPath = path.resolve(uploadsRoot, proofPath);
+    if (!fullPath.startsWith(`${uploadsRoot}${path.sep}`)) {
+      throw new BadRequestException('Invalid payment proof path.');
+    }
+    try {
+      await fs.access(fullPath);
+    } catch {
+      throw new NotFoundException('Payment proof file not found.');
+    }
+    return fullPath;
   }
 }

@@ -14,6 +14,29 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val isReleaseBuild = gradle.startParameter.taskNames.any {
+    it.contains("assembleRelease", ignoreCase = true) ||
+        it.contains("bundleRelease", ignoreCase = true)
+}
+
+val pubspecFile = rootProject.file("../pubspec.yaml")
+var resolvedVersionCode = flutter.versionCode
+if (isReleaseBuild && pubspecFile.exists()) {
+    val content = pubspecFile.readText()
+    val versionRegex = Regex("""(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)\s*$""")
+    val match = versionRegex.find(content)
+    if (match != null) {
+        val versionNamePart = match.groupValues[1]
+        val currentBuild = match.groupValues[2].toInt()
+        val nextBuild = currentBuild + 1
+        val updatedLine = "version: $versionNamePart+$nextBuild"
+        val updatedContent = content.replaceRange(match.range, updatedLine)
+        pubspecFile.writeText(updatedContent)
+        resolvedVersionCode = nextBuild
+        println("[AutoVersion] Bumped build number in pubspec.yaml: $versionNamePart+$currentBuild -> $versionNamePart+$nextBuild")
+    }
+}
+
 android {
     namespace = "com.finytive.silah"
     compileSdk = flutter.compileSdkVersion
@@ -30,7 +53,7 @@ android {
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         multiDexEnabled = true
-        versionCode = flutter.versionCode
+        versionCode = resolvedVersionCode
         versionName = flutter.versionName
     }
 

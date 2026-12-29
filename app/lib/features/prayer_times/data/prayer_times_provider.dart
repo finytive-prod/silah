@@ -40,6 +40,23 @@ class PrayerTimesState {
     this.isLocalTimes = false,
   });
 
+  bool get hasResolvedSource => isLocalTimes || activeMasjid?['id'] != null;
+
+  String get sourceKey {
+    final masjidId = activeMasjid?['id']?.toString().trim();
+    if (!isLocalTimes && masjidId != null && masjidId.isNotEmpty) {
+      return 'masjid:$masjidId';
+    }
+    return 'local';
+  }
+
+  String get sourceLabel {
+    if (isLocalTimes || activeMasjid?['id'] == null) {
+      return 'Local Prayer Times';
+    }
+    return activeMasjid?['name']?.toString().trim() ?? '';
+  }
+
   PrayerTimesState copyWith({
     bool? isLoading,
     Map<String, dynamic>? times,
@@ -68,26 +85,36 @@ class PrayerTimesNotifier extends StateNotifier<PrayerTimesState> {
   Timer? _countdownTimer;
 
   static const String _cachedMasjidKey = 'cached_active_masjid_json';
+  static const String _cachedIsLocalKey = 'cached_active_source_is_local';
 
   PrayerTimesNotifier() : super(PrayerTimesState(isLoading: true)) {
     _initFromStorageAndBackend();
   }
 
   Future<void> _initFromStorageAndBackend() async {
-    // Restore only the last selected masjid while membership is revalidated.
+    // Restore only the last selected source while membership is revalidated.
     // Prayer rows are date-specific and must be fetched before display; reusing
     // yesterday's cached row made an unscheduled day look configured.
     try {
       await _storage.delete(key: 'cached_prayer_times_json');
-      final cachedMasjidRaw = await _storage.read(key: _cachedMasjidKey);
-      Map<String, dynamic>? cachedMasjid;
-      if (cachedMasjidRaw != null) {
-        cachedMasjid = jsonDecode(cachedMasjidRaw) as Map<String, dynamic>;
-      }
-      if (cachedMasjid != null) {
+      final cachedIsLocal = await _storage.read(key: _cachedIsLocalKey);
+      if (cachedIsLocal == 'true') {
         state = state.copyWith(
-          activeMasjid: cachedMasjid,
+          clearMasjid: true,
+          isLocalTimes: true,
         );
+      } else {
+        final cachedMasjidRaw = await _storage.read(key: _cachedMasjidKey);
+        Map<String, dynamic>? cachedMasjid;
+        if (cachedMasjidRaw != null) {
+          cachedMasjid = jsonDecode(cachedMasjidRaw) as Map<String, dynamic>;
+        }
+        if (cachedMasjid != null) {
+          state = state.copyWith(
+            activeMasjid: cachedMasjid,
+            isLocalTimes: false,
+          );
+        }
       }
     } catch (e) {
       debugPrint('Error loading cached prayer times: $e');
@@ -102,7 +129,9 @@ class PrayerTimesNotifier extends StateNotifier<PrayerTimesState> {
     try {
       // Use the authenticated user's masjids here. The public directory can be
       // large and must never be treated as the user's selected masjid.
-      final masjids = await ApiService.instance.getMyMasjids();
+      // Use the strict call so a temporary network/API failure does NOT look
+      // like "zero joined masjids" and silently flip alarms to Local Times.
+      final masjids = await ApiService.instance.getMyMasjidsStrict();
       if (masjids.isEmpty) {
         await selectLocalTimes();
         return;
@@ -193,6 +222,7 @@ class PrayerTimesNotifier extends StateNotifier<PrayerTimesState> {
       try {
         await _storage.write(
             key: _cachedMasjidKey, value: jsonEncode(targetMasjid));
+        await _storage.delete(key: _cachedIsLocalKey);
       } catch (e) {
         debugPrint('Error saving cached active masjid: $e');
       }
@@ -229,6 +259,7 @@ class PrayerTimesNotifier extends StateNotifier<PrayerTimesState> {
     try {
       await _storage.write(
           key: _cachedMasjidKey, value: jsonEncode(newMasjid));
+      await _storage.delete(key: _cachedIsLocalKey);
     } catch (_) {}
     state = state.copyWith(
       isLoading: true,
@@ -241,8 +272,20 @@ class PrayerTimesNotifier extends StateNotifier<PrayerTimesState> {
     await refreshFromBackend(specificMasjidId: newMasjid['id']);
   }
 
-  Future<void> selectLocalTimes({int school = 1}) async {
-    state = state.copyWith(isLoading: true, clearError: true);
+  Future<void> selectLocalTimes({int school = 1, bool explicit = false}) async {
+    if (explicit) {
+      try {
+        await _storage.write(key: _cachedIsLocalKey, value: 'true');
+      } catch (_) {}
+    }
+    state = state.copyWith(
+      isLoading: true,
+      clearMasjid: true,
+      clearTimes: true,
+      clearNextPrayer: true,
+      clearError: true,
+      isLocalTimes: true,
+    );
     try {
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {

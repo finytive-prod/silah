@@ -3,6 +3,7 @@ import {
   Get,
   Param,
   Post,
+  Query,
   Req,
   Res,
   UploadedFile,
@@ -101,6 +102,22 @@ export class UploadsController {
     return this.uploadsService.uploadFile(file, 'avatars', baseUrl);
   }
 
+  @Get('sandha-proof')
+  @ApiOperation({ summary: 'Stream a signed private Sandha payment screenshot' })
+  async getSandhaProof(
+    @Query('path') proofPath: string,
+    @Query('expires') expires: string,
+    @Query('sig') sig: string,
+    @Res() res: Response,
+  ) {
+    const filePath = await this.uploadsService.getVerifiedSandhaProofFilePath(
+      proofPath,
+      expires,
+      sig,
+    );
+    return res.sendFile(filePath);
+  }
+
   @Post('sandha-proof')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
@@ -115,13 +132,24 @@ export class UploadsController {
     @UploadedFile() file: FileUploadPayload,
     @Body('masjidId') masjidId: string,
     @CurrentUser('id') userId: string,
+    @Req() req: Request,
   ) {
     if (!file) throw new BadRequestException('File is required');
     if (!masjidId) throw new BadRequestException('Masjid is required');
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const protocol =
+      (Array.isArray(forwardedProto)
+        ? forwardedProto[0]
+        : forwardedProto?.split(',')[0])?.trim() ||
+      req.protocol ||
+      'http';
+    const host = req.get('host');
+    const baseUrl = host ? `${protocol}://${host}` : undefined;
     const result = await this.uploadsService.uploadSandhaProof(
       file,
       masjidId,
       userId,
+      baseUrl,
     );
     return result;
   }

@@ -105,11 +105,15 @@ class NotificationService {
   static const String announcementChannelId = 'silah_announcements';
   static const String _prayerAlarmChannelId = 'silah_adhan_alarm_v2';
   static const String _prayerAlarmEnabledKey = 'silah_prayer_alarms_enabled';
+  static const String _prayerAlarmSourceKey = 'silah_prayer_alarms_source';
+  static const String _prayerAlarmSignatureKey =
+      'silah_prayer_alarms_signature';
   // Temporary test toggle: set to true to fire one Adhan alarm 1 minute after enabling.
   static const bool isTestAlarmMode = false;
   static const Duration _testAlarmDelay = Duration(minutes: 1);
   static const MethodChannel _deviceChannel = MethodChannel('silah/device');
   static const MethodChannel _ttsChannel = MethodChannel('silah/tts');
+  Future<void> _prayerAlarmQueue = Future.value();
 
   static Future<void> speakAnnouncement({String? title, String? body}) async {
     final cleanTitle = title?.trim() ?? '';
@@ -555,26 +559,124 @@ class NotificationService {
     ),
   );
 
+  static String prayerTimesSignature(Map<String, dynamic>? prayerTimes) =>
+      _prayers.keys
+          .map((key) => prayerTimes?[key]?.toString().trim() ?? '')
+          .join('|');
+
+  Future<T> _runPrayerAlarmTask<T>(Future<T> Function() task) {
+    final completer = Completer<T>();
+    _prayerAlarmQueue = _prayerAlarmQueue.then((_) async {
+      try {
+        completer.complete(await task());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> _cancelAllPrayerAlarms() async {
+    final knownIds = _prayers.values.map((entry) => entry.$1).toSet();
+    for (final id in knownIds) {
+      await _localNotifications.cancel(id);
+    }
+    try {
+      final pending = await _localNotifications.pendingNotificationRequests();
+      for (final req in pending) {
+        final title = req.title ?? '';
+        final isPrayerAlarm =
+            title.startsWith('Silah · ') && title.endsWith(' Adhan');
+        if (knownIds.contains(req.id) || isPrayerAlarm) {
+          await _localNotifications.cancel(req.id);
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> setPrayerAlarmsEnabled({
     required bool enabled,
     required Map<String, dynamic>? prayerTimes,
+    String? sourceKey,
+    String? sourceLabel,
+  }) =>
+      _runPrayerAlarmTask(() => _applyPrayerAlarmsEnabled(
+            enabled: enabled,
+            prayerTimes: prayerTimes,
+            sourceKey: sourceKey,
+            sourceLabel: sourceLabel,
+            requestPermission: true,
+          ));
+
+  /// Keeps scheduled Adhan alarms strictly matched to the single currently
+  /// active source (masjid or local). Serialized with [setPrayerAlarmsEnabled]
+  /// so overlapping updates cannot leave stale alarms armed.
+  Future<void> syncPrayerAlarmsForActiveSource({
+    required Map<String, dynamic>? prayerTimes,
+    required String sourceKey,
+    String? sourceLabel,
+  }) =>
+      _runPrayerAlarmTask(() async {
+        await initialize();
+        final enabled = await _storage.read(key: _prayerAlarmEnabledKey) == 'true';
+        if (!enabled) return;
+
+        final storedSource = await _storage.read(key: _prayerAlarmSourceKey);
+        final storedSignature =
+            await _storage.read(key: _prayerAlarmSignatureKey);
+
+        if (prayerTimes == null) {
+          // If the user switched to a different source whose schedule isn't
+          // available yet, cancel the old source's alarms so an inactive
+          // source (e.g. Local Prayer Times) can never ring. If the source
+          // is unchanged (e.g. transient offline fetch), keep existing alarms.
+          if (storedSource != null && storedSource != sourceKey) {
+            await _cancelAllPrayerAlarms();
+            await _storage.delete(key: _prayerAlarmSourceKey);
+            await _storage.delete(key: _prayerAlarmSignatureKey);
+          }
+          return;
+        }
+
+        final signature = '$sourceKey|${prayerTimesSignature(prayerTimes)}';
+        if (storedSource == sourceKey && storedSignature == signature) {
+          return;
+        }
+
+        await _applyPrayerAlarmsEnabled(
+          enabled: true,
+          prayerTimes: prayerTimes,
+          sourceKey: sourceKey,
+          sourceLabel: sourceLabel,
+          requestPermission: false,
+        );
+      });
+
+  Future<void> _applyPrayerAlarmsEnabled({
+    required bool enabled,
+    required Map<String, dynamic>? prayerTimes,
+    String? sourceKey,
+    String? sourceLabel,
+    required bool requestPermission,
   }) async {
     await initialize();
     final android = _localNotifications.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     if (!enabled) {
-      for (final entry in _prayers.values) {
-        await _localNotifications.cancel(entry.$1);
-      }
+      await _cancelAllPrayerAlarms();
       await _storage.write(key: _prayerAlarmEnabledKey, value: 'false');
+      await _storage.delete(key: _prayerAlarmSourceKey);
+      await _storage.delete(key: _prayerAlarmSignatureKey);
       return;
     }
 
-    await _requestNotificationPermission();
+    if (requestPermission) {
+      await _requestNotificationPermission();
+    }
     var scheduleMode = AndroidScheduleMode.exactAllowWhileIdle;
     if (Platform.isAndroid && android != null) {
       var exactAllowed = await android.canScheduleExactNotifications();
-      if (exactAllowed != true) {
+      if (exactAllowed != true && requestPermission) {
         await android.requestExactAlarmsPermission();
         exactAllowed = await android.canScheduleExactNotifications();
       }
@@ -587,25 +689,45 @@ class NotificationService {
     }
     await _setLocalTimezone();
 
+    final cleanLabel = sourceLabel?.trim() ?? '';
+    final bodySuffix = cleanLabel.isNotEmpty ? ' ($cleanLabel)' : '';
+
     if (isTestAlarmMode) {
-      for (final entry in _prayers.values) {
-        await _localNotifications.cancel(entry.$1);
-      }
+      await _cancelAllPrayerAlarms();
       final target = _nextTestPrayerTarget(prayerTimes);
       final scheduledAt = tz.TZDateTime.now(tz.local).add(_testAlarmDelay);
+      final resolvedSourceKey = sourceKey?.trim().isNotEmpty == true
+          ? sourceKey!.trim()
+          : 'unknown';
+      final signature =
+          '$resolvedSourceKey|${prayerTimesSignature(prayerTimes)}';
       await _localNotifications.zonedSchedule(
         target.$1,
         'Silah · ${target.$2} Adhan',
-        'It is time for ${target.$2} prayer.',
+        'It is time for ${target.$2} prayer$bodySuffix.',
         scheduledAt,
         _prayerNotificationDetails,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.wallClockTime,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
       );
-      debugPrint(
-          '[NotificationService] Scheduled test ${target.$2} Adhan alarm for $scheduledAt');
       await _storage.write(key: _prayerAlarmEnabledKey, value: 'true');
+      await _storage.write(key: _prayerAlarmSourceKey, value: resolvedSourceKey);
+      await _storage.write(key: _prayerAlarmSignatureKey, value: signature);
+      try {
+        final pending = await _localNotifications.pendingNotificationRequests();
+        final prayerPending = pending
+            .where((r) =>
+                (r.title?.startsWith('Silah · ') ?? false) &&
+                (r.title?.endsWith(' Adhan') ?? false))
+            .map((r) => '${r.id}:${r.body}')
+            .toList();
+        debugPrint(
+            '[NotificationService] Scheduled test ${target.$2} Adhan alarm for $scheduledAt | source=$resolvedSourceKey ($cleanLabel) | pending=$prayerPending');
+      } catch (_) {
+        debugPrint(
+            '[NotificationService] Scheduled test ${target.$2} Adhan alarm for $scheduledAt | source=$resolvedSourceKey ($cleanLabel)');
+      }
       return;
     }
 
@@ -613,22 +735,39 @@ class NotificationService {
       throw StateError('Prayer times are not available yet.');
     }
 
-    var scheduledCount = 0;
+    final parsedPrayers = <({int id, String name, int hour, int minute})>[];
     for (final entry in _prayers.entries) {
       final raw = prayerTimes[entry.key]?.toString();
       final time = raw == null ? null : _parsePrayerTime(raw);
       if (time == null) continue;
-      final now = tz.TZDateTime.now(tz.local);
+      parsedPrayers.add((
+        id: entry.value.$1,
+        name: entry.value.$2,
+        hour: time.$1,
+        minute: time.$2,
+      ));
+    }
+    if (parsedPrayers.isEmpty) {
+      throw StateError('No valid prayer times are available to schedule.');
+    }
+
+    // Always cancel all previously scheduled prayer alarms first so only the
+    // currently active source can ring (including when a prayer time is absent
+    // in the new source or when replacing a legacy/previous schedule).
+    await _cancelAllPrayerAlarms();
+
+    final now = tz.TZDateTime.now(tz.local);
+    for (final prayer in parsedPrayers) {
       var next = tz.TZDateTime(
-          tz.local, now.year, now.month, now.day, time.$1, time.$2);
+          tz.local, now.year, now.month, now.day, prayer.hour, prayer.minute);
       if (!next.isAfter(now)) {
-        next = tz.TZDateTime(
-            tz.local, now.year, now.month, now.day + 1, time.$1, time.$2);
+        next = tz.TZDateTime(tz.local, now.year, now.month, now.day + 1,
+            prayer.hour, prayer.minute);
       }
       await _localNotifications.zonedSchedule(
-        entry.value.$1,
-        'Silah · ${entry.value.$2} Adhan',
-        'It is time for ${entry.value.$2} prayer.',
+        prayer.id,
+        'Silah · ${prayer.name} Adhan',
+        'It is time for ${prayer.name} prayer$bodySuffix.',
         next,
         _prayerNotificationDetails,
         uiLocalNotificationDateInterpretation:
@@ -636,12 +775,14 @@ class NotificationService {
         androidScheduleMode: scheduleMode,
         matchDateTimeComponents: DateTimeComponents.time,
       );
-      scheduledCount++;
     }
-    if (scheduledCount == 0) {
-      throw StateError('No valid prayer times are available to schedule.');
-    }
+    final resolvedSourceKey = sourceKey?.trim().isNotEmpty == true
+        ? sourceKey!.trim()
+        : 'unknown';
+    final signature = '$resolvedSourceKey|${prayerTimesSignature(prayerTimes)}';
     await _storage.write(key: _prayerAlarmEnabledKey, value: 'true');
+    await _storage.write(key: _prayerAlarmSourceKey, value: resolvedSourceKey);
+    await _storage.write(key: _prayerAlarmSignatureKey, value: signature);
   }
 
   (int, String) _nextTestPrayerTarget(Map<String, dynamic>? prayerTimes) {

@@ -196,6 +196,7 @@ class _SandhaManagementScreenState extends State<SandhaManagementScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -260,14 +261,16 @@ class _SandhaManagementScreenState extends State<SandhaManagementScreen>
               }
             }
 
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
-                top: 20,
-                left: 18,
-                right: 18,
-              ),
-              child: SizedBox(
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(context).viewInsets.bottom,
+                  top: 20,
+                  left: 18,
+                  right: 18,
+                ),
+                child: SizedBox(
                 height: MediaQuery.of(context).size.height * 0.75,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -432,6 +435,7 @@ class _SandhaManagementScreenState extends State<SandhaManagementScreen>
                   ],
                 ),
               ),
+            ),
             );
           },
         );

@@ -112,15 +112,13 @@ class ApiService {
   }
 
   ApiService._internal() {
-    // Local development backend (PC LAN IP for Android device)
-    // const baseUrl = 'http://127.0.0.1:8281/v1';
-
-    // Localhost (web/desktop only)
-    // const baseUrl = 'http://localhost:8281/v1';
-
-    // Vercel Live Production Backend
-    // const baseUrl = 'https://backend-finytive.vercel.app/v1';
-     const baseUrl = 'http://216.172.152.228:8280/v1';
+    // Auto-selects backend URL by build mode; override with --dart-define=API_BASE_URL=...
+    const baseUrl = String.fromEnvironment(
+      'API_BASE_URL',
+      defaultValue: kReleaseMode
+          ? 'http://216.172.152.228:8280/v1'
+          : 'http://127.0.0.1:8281/v1',
+    );
 
     _dio = Dio(
       BaseOptions(
@@ -376,12 +374,19 @@ class ApiService {
     return null;
   }
 
+  Future<List<dynamic>> getMyMasjidsStrict() async {
+    final res = await _dio.get('/masjids/my/list');
+    if (res.data is Map &&
+        res.data['success'] == true &&
+        res.data['data'] is List) {
+      return res.data['data'] as List<dynamic>;
+    }
+    throw StateError('Unable to load connected masjids.');
+  }
+
   Future<List<dynamic>> getMyMasjids() async {
     try {
-      final res = await _dio.get('/masjids/my/list');
-      if (res.data['success'] == true && res.data['data'] != null) {
-        return res.data['data'] as List<dynamic>;
-      }
+      return await getMyMasjidsStrict();
     } catch (_) {}
     return [];
   }

@@ -90,17 +90,22 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
   }
 
   List<dynamic> get _orderedFilteredMasjids {
+    final activeId =
+        ref.read(prayerTimesProvider).activeMasjid?['id']?.toString();
+    final active = <dynamic>[];
     final connected = <dynamic>[];
     final others = <dynamic>[];
     for (final masjid in _filteredMasjids) {
       final id = masjid['id']?.toString();
-      if (id != null && _connectedMasjidIds.contains(id)) {
+      if (id != null && id == activeId) {
+        active.add(masjid);
+      } else if (id != null && _connectedMasjidIds.contains(id)) {
         connected.add(masjid);
       } else {
         others.add(masjid);
       }
     }
-    return [...connected, ...others];
+    return [...active, ...connected, ...others];
   }
 
   Future<void> _loadConnectedMasjids() async {
@@ -413,15 +418,18 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          // Tab 1: Search & Add
-          _buildSearchAndAddTab(lang),
+      body: SafeArea(
+        top: false,
+        child: TabBarView(
+          controller: _tabController,
+          children: [
+            // Tab 1: Search & Add
+            _buildSearchAndAddTab(lang),
 
-          // Tab 2: Scan QR Code
-          _buildQrScannerTab(lang),
-        ],
+            // Tab 2: Scan QR Code
+            _buildQrScannerTab(lang),
+          ],
+        ),
       ),
     );
   }
@@ -632,8 +640,8 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
   Widget _buildMasjidSearchEmptyState(LanguageNotifier lang) {
     final query = _searchCtrl.text.trim();
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -703,6 +711,9 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
     ].join(' • ');
     final distanceKm = (map['distanceKm'] as num?)?.toDouble();
     final masjidId = map['id']?.toString();
+    final activeId =
+        ref.watch(prayerTimesProvider).activeMasjid?['id']?.toString();
+    final isActive = masjidId != null && masjidId == activeId;
     final isConnected =
         masjidId != null && _connectedMasjidIds.contains(masjidId);
     final isThisConnecting =
@@ -711,11 +722,16 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       elevation: 0,
-      color: Colors.white,
+      color: isActive
+          ? AppColors.primaryContainer.withValues(alpha: 0.35)
+          : Colors.white,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: AppColors.outline),
+        side: BorderSide(
+          color: isActive ? AppColors.primary : AppColors.outline,
+          width: isActive ? 1.6 : 1,
+        ),
       ),
       child: InkWell(
         onTap: masjidId == null
@@ -733,25 +749,54 @@ class _ConnectMasjidScreenState extends ConsumerState<ConnectMasjidScreen>
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: AppColors.primaryContainer,
+                    color: isActive
+                        ? AppColors.primary
+                        : AppColors.primaryContainer,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.mosque,
-                      color: AppColors.primary, size: 20),
+                  child: Icon(Icons.mosque,
+                      color: isActive ? Colors.white : AppColors.primary,
+                      size: 20),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          if (isActive) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Text(
+                                'ACTIVE',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 2),
                       Row(
