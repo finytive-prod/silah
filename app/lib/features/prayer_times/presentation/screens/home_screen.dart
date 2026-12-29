@@ -78,28 +78,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (!mounted) return;
     setState(() => _prayerAlarmsEnabled = enabled);
     if (enabled) {
-      final times = ref.read(prayerTimesProvider).times;
-      if (times != null) await _syncEnabledPrayerAlarms(times);
+      await _syncEnabledPrayerAlarms(ref.read(prayerTimesProvider));
     }
   }
 
-  String _timesSignature(Map<String, dynamic>? times) => [
-        'fajrAdhan',
-        'dhuhrAdhan',
-        'asrAdhan',
-        'maghribAdhan',
-        'ishaAdhan'
-      ].map((key) => times?[key]?.toString() ?? '').join('|');
+  String _alarmSyncSignature(PrayerTimesState prayerState) =>
+      '${prayerState.sourceKey}|${NotificationService.prayerTimesSignature(prayerState.times)}';
 
-  Future<void> _syncEnabledPrayerAlarms(Map<String, dynamic> times) async {
-    final signature = _timesSignature(times);
-    if (signature == _prayerAlarmTimesSignature) return;
+  Future<void> _syncEnabledPrayerAlarms(PrayerTimesState prayerState) async {
+    if (prayerState.isLoading || !prayerState.hasResolvedSource) return;
+    final signature = _alarmSyncSignature(prayerState);
+    if (prayerState.times != null && signature == _prayerAlarmTimesSignature) {
+      return;
+    }
     try {
-      await NotificationService.instance.setPrayerAlarmsEnabled(
-        enabled: true,
-        prayerTimes: times,
+      await NotificationService.instance.syncPrayerAlarmsForActiveSource(
+        prayerTimes: prayerState.times,
+        sourceKey: prayerState.sourceKey,
+        sourceLabel: prayerState.sourceLabel,
       );
-      _prayerAlarmTimesSignature = signature;
+      _prayerAlarmTimesSignature = prayerState.times != null ? signature : null;
     } catch (error) {
       debugPrint('Unable to refresh prayer alarm schedule: $error');
     }
@@ -109,17 +107,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (_prayerAlarmBusy) return;
     setState(() => _prayerAlarmBusy = true);
     final enable = !_prayerAlarmsEnabled;
+    final prayerState = ref.read(prayerTimesProvider);
     try {
       await NotificationService.instance.setPrayerAlarmsEnabled(
         enabled: enable,
-        prayerTimes: ref.read(prayerTimesProvider).times,
+        prayerTimes: prayerState.times,
+        sourceKey: prayerState.sourceKey,
+        sourceLabel: prayerState.sourceLabel,
       );
       if (!mounted) return;
       setState(() {
         _prayerAlarmsEnabled = enable;
-        _prayerAlarmTimesSignature = enable
-            ? _timesSignature(ref.read(prayerTimesProvider).times)
-            : null;
+        _prayerAlarmTimesSignature =
+            enable ? _alarmSyncSignature(prayerState) : null;
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(enable
@@ -248,10 +248,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   @override
   Widget build(BuildContext context) {
     ref.listen(prayerTimesProvider, (previous, next) {
-      if (_prayerAlarmsEnabled &&
-          _timesSignature(previous?.times) != _timesSignature(next.times) &&
-          next.times != null) {
-        _syncEnabledPrayerAlarms(next.times!);
+      if (!_prayerAlarmsEnabled || next.isLoading || !next.hasResolvedSource) {
+        return;
+      }
+      final sourceChanged = previous?.sourceKey != next.sourceKey;
+      final timesChanged =
+          NotificationService.prayerTimesSignature(previous?.times) !=
+              NotificationService.prayerTimesSignature(next.times);
+      final finishedLoading = previous?.isLoading == true;
+      if (sourceChanged || timesChanged || finishedLoading) {
+        _syncEnabledPrayerAlarms(next);
       }
     });
     return PopScope(
@@ -2349,8 +2355,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final isSuperAdmin = ApiService.instance.isSuperAdmin;
 
     return Drawer(
-      child: ListView(
-        padding: EdgeInsets.zero,
+      child: SafeArea(
+        top: false,
+        child: ListView(
+          padding: EdgeInsets.zero,
         children: [
           DrawerHeader(
             decoration: const BoxDecoration(color: AppColors.primary),
@@ -2466,6 +2474,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             },
           ),
         ],
+        ),
       ),
     );
   }
@@ -2529,7 +2538,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (ref.read(prayerTimesProvider).isLocalTimes) {
       unawaited(ref
           .read(prayerTimesProvider.notifier)
-          .selectLocalTimes(school: method == 'Hanafi' ? 1 : 0));
+          .selectLocalTimes(school: method == 'Hanafi' ? 1 : 0, explicit: true));
     }
   }
 
@@ -2566,6 +2575,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
@@ -2631,11 +2641,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             child: CircularProgressIndicator(
                                 color: AppColors.primary));
                       }
+                      final activeId = activeMasjid?['id']?.toString();
                       final myMasjids = (snapshot.data ?? [])
                           .whereType<Map>()
                           .map((e) => Map<String, dynamic>.from(e))
                           .where((m) => m['isMember'] != false)
-                          .toList();
+                          .toList()
+                        ..sort((a, b) {
+                          final aActive = a['id']?.toString() == activeId;
+                          final bActive = b['id']?.toString() == activeId;
+                          if (aActive == bActive) return 0;
+                          return aActive ? -1 : 1;
+                        });
                       final localSelected =
                           ref.read(prayerTimesProvider).isLocalTimes;
                       final localIndex =
@@ -2645,44 +2662,99 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             horizontal: 16, vertical: 10),
                         itemCount:
                             myMasjids.length + (myMasjids.isEmpty ? 2 : 1),
-                        separatorBuilder: (_, __) => const Divider(height: 8),
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (context, i) {
                           if (i == localIndex) {
-                            return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              leading: Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
+                            return Container(
+                              decoration: BoxDecoration(
+                                color: localSelected
+                                    ? AppColors.primaryContainer
+                                        .withValues(alpha: 0.45)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
                                   color: localSelected
                                       ? AppColors.primary
-                                      : AppColors.primary
-                                          .withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(10),
+                                      : Colors.grey.shade200,
+                                  width: localSelected ? 1.6 : 1,
                                 ),
-                                child: Icon(Icons.my_location,
-                                    color: localSelected
-                                        ? Colors.white
-                                        : AppColors.primary),
                               ),
-                              title: const Text('Local Prayer Times',
-                                  style:
-                                      TextStyle(fontWeight: FontWeight.bold)),
-                              subtitle: const Text('Use your current location',
-                                  style: TextStyle(fontSize: 11)),
-                              trailing: localSelected
-                                  ? const Icon(Icons.check_circle,
-                                      color: AppColors.primary)
-                                  : null,
-                              onTap: () async {
-                                Navigator.pop(ctx);
-                                await ref
-                                    .read(prayerTimesProvider.notifier)
-                                    .selectLocalTimes(
-                                        school:
-                                            _calcMethod == 'Hanafi' ? 1 : 0);
-                              },
+                              child: ListTile(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 6),
+                                leading: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: localSelected
+                                        ? AppColors.primary
+                                        : AppColors.primary
+                                            .withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(Icons.my_location,
+                                      color: localSelected
+                                          ? Colors.white
+                                          : AppColors.primary),
+                                ),
+                                title: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (localSelected)
+                                      Container(
+                                        margin:
+                                            const EdgeInsets.only(bottom: 4),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.primary,
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.check_circle,
+                                                color: Colors.white, size: 11),
+                                            SizedBox(width: 4),
+                                            Text(
+                                              'ACTIVE NOW',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.4,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    const Text('Local Prayer Times',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                                subtitle: const Text(
+                                    'Use your current location',
+                                    style: TextStyle(fontSize: 11)),
+                                trailing: localSelected
+                                    ? const Icon(Icons.check_circle,
+                                        color: AppColors.primary)
+                                    : null,
+                                onTap: () async {
+                                  Navigator.pop(ctx);
+                                  await ref
+                                      .read(prayerTimesProvider.notifier)
+                                      .selectLocalTimes(
+                                          school:
+                                              _calcMethod == 'Hanafi' ? 1 : 0,
+                                          explicit: true);
+                                },
+                              ),
                             );
                           }
                           if (myMasjids.isEmpty && i == 1) {
@@ -2698,205 +2770,245 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             return const SizedBox.shrink();
                           final isSelected = m['id'] == activeMasjid?['id'];
 
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            leading: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
+                          return Container(
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? AppColors.primaryContainer
+                                      .withValues(alpha: 0.45)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
                                 color: isSelected
                                     ? AppColors.primary
-                                    : AppColors.primary.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                Icons.mosque,
-                                color: isSelected
-                                    ? Colors.white
-                                    : AppColors.primary,
-                                size: 22,
+                                    : Colors.grey.shade200,
+                                width: isSelected ? 1.6 : 1,
                               ),
                             ),
-                            title: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
+                            child: ListTile(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 6),
+                              leading: Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? AppColors.primary
+                                      : AppColors.primary
+                                          .withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: Icon(
+                                  Icons.mosque,
+                                  color: isSelected
+                                      ? Colors.white
+                                      : AppColors.primary,
+                                  size: 22,
+                                ),
+                              ),
+                              title: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isSelected)
+                                    Container(
+                                      margin: const EdgeInsets.only(bottom: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primary,
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.check_circle,
+                                              color: Colors.white, size: 11),
+                                          SizedBox(width: 4),
+                                          Text(
+                                            'ACTIVE NOW',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.4,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  Text(
                                     '${m['name']} (${m['city'] ?? ''})',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontWeight: isSelected
-                                          ? FontWeight.bold
+                                          ? FontWeight.w700
                                           : FontWeight.w600,
-                                      fontSize: 14,
+                                      fontSize: isSelected ? 14.5 : 14,
                                       color: isSelected
                                           ? AppColors.primary
                                           : Colors.black87,
                                     ),
                                   ),
+                                ],
+                              ),
+                              subtitle: Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(
+                                  m['address'] ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.grey.shade600),
                                 ),
-                                if (isSelected)
-                                  Container(
-                                    margin: const EdgeInsets.only(left: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.primaryContainer,
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(
-                                          color: AppColors.primary, width: 0.8),
-                                    ),
-                                    child: const Text('ACTIVE',
-                                        style: TextStyle(
-                                            color: AppColors.primary,
-                                            fontSize: 9,
-                                            fontWeight: FontWeight.bold)),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  // Location Redirect Button
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.directions,
+                                        size: 20, color: AppColors.primary),
+                                    tooltip: 'Open in Google Maps',
+                                    onPressed: () => _openMasjidLocation(m),
                                   ),
-                              ],
-                            ),
-                            subtitle: Text(
-                              m['address'] ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 11, color: Colors.grey.shade600),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // Location Redirect Button
-                                IconButton(
-                                  icon: const Icon(Icons.directions,
-                                      size: 20, color: AppColors.primary),
-                                  tooltip: 'Open in Google Maps',
-                                  onPressed: () => _openMasjidLocation(m),
-                                ),
-                                // Exit / Leave Masjid Option
-                                IconButton(
-                                  icon: leavingMasjidId == m['id']?.toString()
-                                      ? const SizedBox.square(
-                                          dimension: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.redAccent,
-                                          ),
-                                        )
-                                      : const Icon(Icons.logout,
-                                          size: 20, color: Colors.redAccent),
-                                  tooltip: 'Exit / Leave Masjid',
-                                  onPressed: leavingMasjidId != null
-                                      ? null
-                                      : () async {
-                                          final confirm =
-                                              await showDialog<bool>(
-                                            context: context,
-                                            builder: (c) => AlertDialog(
-                                              shape: RoundedRectangleBorder(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          16)),
-                                              title: const Text('Exit Masjid?'),
-                                              content: Text(
-                                                  'Are you sure you want to remove "${m['name']}" from your joined masjids list?'),
-                                              actions: [
-                                                TextButton(
-                                                    onPressed: () =>
-                                                        Navigator.pop(c, false),
-                                                    child:
-                                                        const Text('Cancel')),
-                                                ElevatedButton(
-                                                  style:
-                                                      ElevatedButton.styleFrom(
-                                                          backgroundColor:
-                                                              Colors.red,
-                                                          foregroundColor:
-                                                              Colors.white),
-                                                  onPressed: () =>
-                                                      Navigator.pop(c, true),
-                                                  child: const Text('Exit'),
-                                                ),
-                                              ],
+                                  // Exit / Leave Masjid Option
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: leavingMasjidId == m['id']?.toString()
+                                        ? const SizedBox.square(
+                                            dimension: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.redAccent,
                                             ),
-                                          );
+                                          )
+                                        : const Icon(Icons.logout,
+                                            size: 20, color: Colors.redAccent),
+                                    tooltip: 'Exit / Leave Masjid',
+                                    onPressed: leavingMasjidId != null
+                                        ? null
+                                        : () async {
+                                            final confirm =
+                                                await showDialog<bool>(
+                                              context: context,
+                                              builder: (c) => AlertDialog(
+                                                shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            16)),
+                                                title:
+                                                    const Text('Exit Masjid?'),
+                                                content: Text(
+                                                    'Are you sure you want to remove "${m['name']}" from your joined masjids list?'),
+                                                actions: [
+                                                  TextButton(
+                                                      onPressed: () =>
+                                                          Navigator.pop(
+                                                              c, false),
+                                                      child:
+                                                          const Text('Cancel')),
+                                                  ElevatedButton(
+                                                    style: ElevatedButton
+                                                        .styleFrom(
+                                                            backgroundColor:
+                                                                Colors.red,
+                                                            foregroundColor:
+                                                                Colors.white),
+                                                    onPressed: () =>
+                                                        Navigator.pop(c, true),
+                                                    child: const Text('Exit'),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
 
-                                          if (confirm != true) return;
-                                          final targetId =
-                                              m['id']?.toString();
-                                          setSheetState(
-                                              () => leavingMasjidId = targetId);
-                                          try {
-                                            await ApiService.instance
-                                                .leaveMasjid(m['id']);
-                                            final remaining = await ApiService
-                                                .instance
-                                                .getMyMasjids();
-                                            final remainingMembers = remaining
-                                                .whereType<Map>()
-                                                .where((item) =>
-                                                    item['isMember'] != false)
-                                                .toList();
-                                            if (isSelected) {
-                                              if (remainingMembers.isNotEmpty) {
-                                                await ref
-                                                    .read(prayerTimesProvider
-                                                        .notifier)
-                                                    .switchMasjid(Map<String,
-                                                            dynamic>.from(
-                                                        remainingMembers
-                                                            .first));
+                                            if (confirm != true) return;
+                                            final targetId =
+                                                m['id']?.toString();
+                                            setSheetState(() =>
+                                                leavingMasjidId = targetId);
+                                            try {
+                                              await ApiService.instance
+                                                  .leaveMasjid(m['id']);
+                                              final remaining = await ApiService
+                                                  .instance
+                                                  .getMyMasjids();
+                                              final remainingMembers = remaining
+                                                  .whereType<Map>()
+                                                  .where((item) =>
+                                                      item['isMember'] != false)
+                                                  .toList();
+                                              if (isSelected) {
+                                                if (remainingMembers
+                                                    .isNotEmpty) {
+                                                  await ref
+                                                      .read(prayerTimesProvider
+                                                          .notifier)
+                                                      .switchMasjid(Map<String,
+                                                              dynamic>.from(
+                                                          remainingMembers
+                                                              .first));
+                                                } else {
+                                                  await ref
+                                                      .read(prayerTimesProvider
+                                                          .notifier)
+                                                      .selectLocalTimes();
+                                                }
                                               } else {
                                                 await ref
                                                     .read(prayerTimesProvider
                                                         .notifier)
-                                                    .selectLocalTimes();
+                                                    .refreshFromBackend();
                                               }
-                                            } else {
-                                              await ref
-                                                  .read(prayerTimesProvider
-                                                      .notifier)
-                                                  .refreshFromBackend();
+                                              if (mounted) {
+                                                setState(() =>
+                                                    _masjidTabRefreshTrigger++);
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  SnackBar(
+                                                      content: Text(
+                                                          'Left "${m['name']}"')),
+                                                );
+                                              }
+                                            } catch (e) {
+                                              if (mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  SnackBar(
+                                                      content: Text(ApiService
+                                                          .getErrorMessage(e,
+                                                              fallback:
+                                                                  'Could not leave masjid.'))),
+                                                );
+                                              }
+                                            } finally {
+                                              if (ctx.mounted) {
+                                                setSheetState(() =>
+                                                    leavingMasjidId = null);
+                                              }
                                             }
-                                            if (mounted) {
-                                              setState(() =>
-                                                  _masjidTabRefreshTrigger++);
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                SnackBar(
-                                                    content: Text(
-                                                        'Left "${m['name']}"')),
-                                              );
-                                            }
-                                          } catch (e) {
-                                            if (mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                SnackBar(
-                                                    content: Text(ApiService
-                                                        .getErrorMessage(e,
-                                                            fallback:
-                                                                'Could not leave masjid.'))),
-                                              );
-                                            }
-                                          } finally {
-                                            if (ctx.mounted) {
-                                              setSheetState(() =>
-                                                  leavingMasjidId = null);
-                                            }
-                                          }
-                                        },
-                                ),
-                              ],
+                                          },
+                                  ),
+                                ],
+                              ),
+                              onTap: () async {
+                                Navigator.pop(ctx);
+                                await ref
+                                    .read(prayerTimesProvider.notifier)
+                                    .switchMasjid(m);
+                                final notices = await ApiService.instance
+                                    .getAnnouncements(m['id']);
+                                if (mounted) {
+                                  setState(() => _announcements = notices);
+                                }
+                              },
                             ),
-                            onTap: () async {
-                              Navigator.pop(ctx);
-                              await ref
-                                  .read(prayerTimesProvider.notifier)
-                                  .switchMasjid(m);
-                              final notices = await ApiService.instance
-                                  .getAnnouncements(m['id']);
-                              if (mounted) {
-                                setState(() => _announcements = notices);
-                              }
-                            },
                           );
                         },
                       );
@@ -2906,7 +3018,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
                 // Bottom: Search & Add Another Masjid Button
                 Container(
-                  padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     boxShadow: [
@@ -2916,30 +3027,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           offset: const Offset(0, -2)),
                     ],
                   ),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: const Icon(Icons.add, size: 20),
+                          label: const Text(
+                            'Search & Add',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const ConnectMasjidScreen()),
+                            );
+                          },
+                        ),
                       ),
-                      icon: const Icon(Icons.add, size: 20),
-                      label: const Text(
-                        'Search & Add',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const ConnectMasjidScreen()),
-                        );
-                      },
                     ),
                   ),
                 ),

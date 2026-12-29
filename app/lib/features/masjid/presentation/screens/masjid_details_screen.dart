@@ -670,23 +670,25 @@ class _MasjidDetailsScreenState extends ConsumerState<MasjidDetailsScreen> {
             ),
       bottomNavigationBar: _isLoading
           ? null
-          : SafeArea(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: const Border(
-                    top: BorderSide(color: AppColors.outline),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 8,
-                      offset: const Offset(0, -2),
-                    ),
-                  ],
+          : Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: const Border(
+                  top: BorderSide(color: AppColors.outline),
                 ),
-                child: !_isConnected
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 8,
+                    offset: const Offset(0, -2),
+                  ),
+                ],
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                  child: !_isConnected
                     ? SizedBox(
                         height: 48,
                         child: FilledButton.icon(
@@ -749,6 +751,7 @@ class _MasjidDetailsScreenState extends ConsumerState<MasjidDetailsScreen> {
                           ),
                         ],
                       ),
+                ),
               ),
             ),
     );

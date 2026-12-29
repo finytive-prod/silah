@@ -140,8 +140,10 @@ class _SandhaSettingsScreenState extends State<SandhaSettingsScreen> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+          : SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
               child: Form(
                 key: _formKey,
                 child: Column(
@@ -376,6 +378,7 @@ class _SandhaSettingsScreenState extends State<SandhaSettingsScreen> {
                     ),
                   ],
                 ),
+              ),
               ),
             ),
     );

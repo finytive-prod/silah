@@ -311,8 +311,11 @@ class _MasjidInviteQrScreenState extends State<MasjidInviteQrScreen> {
                 ],
               ),
             )
-          : SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          : SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 480),
@@ -555,6 +558,7 @@ class _MasjidInviteQrScreenState extends State<MasjidInviteQrScreen> {
                     ],
                   ),
                 ),
+              ),
               ),
             ),
     );
